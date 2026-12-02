@@ -490,10 +490,12 @@ export default function AdminPage() {
 
   useEffect(() => {
     return scheduleEffect(() => {
-      void fetchAnalytics(); void fetchSuppliersAndPurchases();
-      void fetchCustomersAndReasons(); void fetchInventory();
+      if (activeTab === 'dashboard' || activeTab === 'returns') void fetchAnalytics();
+      if (activeTab === 'purchases') void fetchSuppliersAndPurchases();
+      if (activeTab === 'customers') void fetchCustomersAndReasons();
+      if (activeTab === 'dashboard') void fetchInventory();
     });
-  }, [fetchAnalytics, fetchSuppliersAndPurchases, fetchCustomersAndReasons, fetchInventory]);
+  }, [activeTab, fetchAnalytics, fetchSuppliersAndPurchases, fetchCustomersAndReasons, fetchInventory]);
 
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === 'visible') void fetchInventory(); };

@@ -8,6 +8,8 @@ export async function GET(request: Request) {
     const dateStr = searchParams.get('date'); // e.g. "2026-08-18"
     const monthStr = searchParams.get('month'); // e.g. "2026-08"
     const shiftId = searchParams.get('shiftId');
+    const takeParam = searchParams.get('take');
+    const take = takeParam && /^\d+$/.test(takeParam) ? Math.min(Number(takeParam), 100) : undefined;
 
     const cairoDateParts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Africa/Cairo',
@@ -37,9 +39,11 @@ export async function GET(request: Request) {
     const allOrders = await prisma.salesOrder.findMany({
       where: whereClause,
       orderBy: { createdAt: 'desc' },
+      ...(!dateStr && !monthStr && take ? { take } : {}),
       include: {
         shift: { select: { id: true, openedAt: true } },
         table: { select: { name: true } },
+        returns: { include: { items: true } },
         items: {
           include: {
             item: { select: { name: true } },

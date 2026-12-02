@@ -6,7 +6,10 @@ import { markupPercent } from '@/lib/pricing';
 
 export async function GET() {
   try {
-    const items = await prisma.item.findMany({
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const [items, barcodeMap, todayOrderItems] = await Promise.all([
+    prisma.item.findMany({
       where: { isActive: true },
       include: {
         category: { select: { id: true, name: true } },
@@ -17,22 +20,12 @@ export async function GET() {
         },
       },
       orderBy: { name: 'asc' },
-    });
+    }),
+    getBarcodes(),
+    prisma.salesOrderItem.findMany({ where: { order: { createdAt: { gte: startOfToday }, status: 'COMPLETED' } }, select: { itemId: true, qty: true } }),
+    ]);
 
     const legacyMaterials = await prisma.rawMaterial.findMany({ where: { isActive: true, purchaseUnit: 'kg', deductUnit: 'g', conversionFactor: 1000, name: { in: items.map(item => item.name) } } });
-    const barcodeMap = await getBarcodes();
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    // Fetch today's sales items
-    const todayOrderItems = await prisma.salesOrderItem.findMany({
-      where: {
-        order: {
-          createdAt: { gte: startOfToday },
-          status: 'COMPLETED',
-        },
-      },
-    });
 
     // Group today's sold quantities
     const todaySoldMap = new Map<string, number>();

@@ -100,10 +100,32 @@ export async function POST(request: Request) {
         requested.set(it.itemId, (requested.get(it.itemId) || 0) + qty);
       }
       for (const [itemId, qty] of requested) {
-        const sold = order.items.filter(it => it.itemId === itemId).reduce((sum, it) => sum + it.qty, 0);
+        const lines = order.items.filter(it => it.itemId === itemId);
+        const sold = lines.reduce((sum, it) => sum + it.qty, 0);
         const returned = order.returns.flatMap(r => r.items).filter(it => it.itemId === itemId).reduce((sum, it) => sum + it.quantity, 0);
         if (qty > sold - returned) throw new Error('كمية المرتجع تتجاوز الكمية المباعة المتبقية');
+        if (lines.some(line => Math.abs(line.totalPrice / line.qty - lines[0].totalPrice / lines[0].qty) > 0.000001)) throw new Error('الصنف مكرر بأسعار أو إضافات مختلفة؛ لا يمكن تحديد قيمة مرتجعه تلقائياً');
       }
+      if (!requested.size || order.subtotal <= 0) throw new Error('حدد أصناف المرتجع أولاً');
+      const refundGross = [...requested].reduce((sum, [itemId, qty]) => {
+        const lines = order.items.filter(item => item.itemId === itemId);
+        const sold = lines.reduce((n, line) => n + line.qty, 0);
+        return sum + lines.reduce((n, line) => n + line.totalPrice, 0) * qty / sold;
+      }, 0);
+      const allReturned = order.items.every(line => {
+        const sold = order.items.filter(item => item.itemId === line.itemId).reduce((sum, item) => sum + item.qty, 0);
+        const prior = order.returns.flatMap(ret => ret.items).filter(item => item.itemId === line.itemId).reduce((sum, item) => sum + item.quantity, 0);
+        return Math.abs(prior + (requested.get(line.itemId) || 0) - sold) < 1e-7;
+      });
+      const remainingRefund = order.total - (order.returnedAmount || 0);
+      const expectedRefund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round(refundGross / order.subtotal * order.total * 100) / 100);
+      if (Math.abs(expectedRefund - totalRefundVal) > 0.001) throw new Error('قيمة المرتجع لا تطابق الأصناف المحددة');
+      const isFullReturn = newReturnedAmount >= order.total - 0.000001;
+      const claimed = await tx.salesOrder.updateMany({ where: { id: orderId, returnedAmount: order.returnedAmount, status: order.status }, data: {
+        returnStatus: isFullReturn ? 'FULL' : 'PARTIAL', returnedAmount: newReturnedAmount,
+        returnReason: reason.trim(), status: isFullReturn ? 'REFUNDED' : order.status,
+      } });
+      if (!claimed.count) throw new Error('تم تعديل الفاتورة بالتزامن؛ أعد فتحها وحاول مرة أخرى');
       const orderReturn = await tx.orderReturn.create({
         data: {
           orderId, receiptNumber: order.receiptNumber, shiftId: returnShiftId,
@@ -112,11 +134,6 @@ export async function POST(request: Request) {
           items: { create: (items || []).map((it: { itemId: string; quantity: number; refundPrice: number }) => ({ itemId: it.itemId, quantity: Number(it.quantity), refundPrice: Number(it.refundPrice) })) },
         }, include: { items: true },
       });
-      const isFullReturn = newReturnedAmount >= order.total - 0.000001;
-      await tx.salesOrder.update({ where: { id: orderId }, data: {
-        returnStatus: isFullReturn ? 'FULL' : 'PARTIAL', returnedAmount: newReturnedAmount,
-        returnReason: reason.trim(), status: isFullReturn ? 'REFUNDED' : order.status,
-      } });
       if (restockItems) {
         for (const [itemId, qty] of requested) {
           const ingredients = await tx.recipe.findMany({ where: { itemId } });

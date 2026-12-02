@@ -51,8 +51,11 @@ interface ReturnableOrder {
   receiptNumber: string | null;
   createdAt: string;
   total: number;
+  subtotal: number;
+  returnedAmount: number;
   paymentMethod: PaymentMethodType;
-  items: Array<{ itemId: string; qty: number; totalPrice: number }>;
+  items: Array<{ itemId: string; qty: number; totalPrice: number; item: { name: string } }>;
+  returns: Array<{ items: Array<{ itemId: string; quantity: number }> }>;
 }
 
 // Native browser UUID
@@ -160,6 +163,7 @@ export default function POSPage() {
   const [returnSearchQuery, setReturnSearchQuery] = useState('');
   const [recentCompletedOrders, setRecentCompletedOrders] = useState<ReturnableOrder[]>([]);
   const [selectedReturnOrder, setSelectedReturnOrder] = useState<ReturnableOrder | null>(null);
+  const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
   const [returnReason, setReturnReason] = useState('طلب العميل');
   const [returnRestock, setReturnRestock] = useState(true);
   const [submittingReturn, setSubmittingReturn] = useState(false);
@@ -900,6 +904,7 @@ export default function POSPage() {
   const openReturnModal = async () => {
     setShowReturnModal(true);
     setSelectedReturnOrder(null);
+    setReturnQuantities({});
     try {
       const res = await fetch('/api/sales-orders?take=20');
       if (res.ok) {
@@ -913,6 +918,21 @@ export default function POSPage() {
 
   const handleProcessReturn = async () => {
     if (!selectedReturnOrder || !activeShift) return;
+    const grouped = new Map<string, { qty: number; total: number }>();
+    for (const item of selectedReturnOrder.items) {
+      const current = grouped.get(item.itemId) || { qty: 0, total: 0 };
+      grouped.set(item.itemId, { qty: current.qty + item.qty, total: current.total + item.totalPrice });
+    }
+    const selected = [...grouped].map(([itemId, line]) => ({ itemId, quantity: Number(returnQuantities[itemId] || 0), gross: line.total, sold: line.qty })).filter(line => line.quantity > 0);
+    if (!selected.length) { triggerAlert('error', 'اختار كمية صنف واحد على الأقل'); return; }
+    const gross = selected.reduce((sum, line) => sum + line.gross * line.quantity / line.sold, 0);
+    const allReturned = [...grouped].every(([itemId, line]) => {
+      const prior = selectedReturnOrder.returns.flatMap(ret => ret.items).filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.quantity, 0);
+      return Math.abs(prior + Number(returnQuantities[itemId] || 0) - line.qty) < 1e-7;
+    });
+    const remainingRefund = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
+    const refund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round((gross / selectedReturnOrder.subtotal * selectedReturnOrder.total) * 100) / 100);
+    if (!Number.isFinite(refund) || refund <= 0) { triggerAlert('error', 'قيمة المرتجع غير صالحة'); return; }
     setSubmittingReturn(true);
     try {
       const res = await fetch('/api/returns', {
@@ -922,15 +942,15 @@ export default function POSPage() {
           orderId: selectedReturnOrder.id,
           receiptNumber: selectedReturnOrder.receiptNumber,
           shiftId: activeShift.id,
-          refundAmount: selectedReturnOrder.total,
+          refundAmount: refund,
           paymentMethod: selectedReturnOrder.paymentMethod === 'CASH_OUT' ? 'VISA' : (selectedReturnOrder.paymentMethod || 'CASH'),
           reason: returnReason.trim(),
           cashierName: activeShift.cashierName || user?.name,
           restockItems: returnRestock,
-          items: selectedReturnOrder.items.map((oi) => ({
+          items: selected.map((oi) => ({
             itemId: oi.itemId,
-            quantity: oi.qty,
-            refundPrice: oi.totalPrice,
+            quantity: oi.quantity,
+            refundPrice: Math.round(oi.gross * oi.quantity / oi.sold / selectedReturnOrder.subtotal * selectedReturnOrder.total * 100) / 100,
           })),
         }),
       });
@@ -939,7 +959,6 @@ export default function POSPage() {
       if (!res.ok) throw new Error(data.error || 'فشلت عملية الإرجاع');
 
       const updatedShift = { ...activeShift };
-      const refund = selectedReturnOrder.total;
       if (selectedReturnOrder.paymentMethod === 'CASH') updatedShift.expectedCash -= refund;
       else if (selectedReturnOrder.paymentMethod === 'VISA') updatedShift.expectedVisa -= refund;
       else if (selectedReturnOrder.paymentMethod === 'INSTAPAY') updatedShift.expectedInstaPay -= refund;
@@ -1514,7 +1533,7 @@ export default function POSPage() {
                       {customers.find(c => c.id === selectedCustomerId)?.name}
                     </span>
                     <span className="text-[10px] text-purple-300">
-                      فئة {getCustomerTypeLabel(customers.find(c => c.id === selectedCustomerId)?.type || '')} | خصم {customers.find(c => c.id === selectedCustomerId)?.discountRate}% مطبق ✓
+                      فئة {getCustomerTypeLabel(customers.find(c => c.id === selectedCustomerId)?.type || '')} | خصم الفاتورة {cart?.discountRate || 0}%
                     </span>
                   </div>
                 </div>
@@ -1602,10 +1621,9 @@ export default function POSPage() {
               {/* Discount selection */}
               {selectedCustomerId ? (
                 <div className="p-2.5 bg-purple-500/10 border border-purple-500/20 rounded-xl flex items-center justify-between text-xs flex-row-reverse">
-                  <span className="font-mono font-bold text-purple-300">
-                    {cart?.discountRate || 0}% (EGP {cart?.discount.toFixed(2) || '0.00'})
-                  </span>
-                  <span className="text-purple-200 font-medium">🏷️ خصم عميل معتمد مطبق</span>
+                  <label className="text-purple-200 font-medium" htmlFor="customer-invoice-discount">خصم هذه الفاتورة %</label>
+                  <input id="customer-invoice-discount" type="number" min="0" max="100" step="any" value={discountVal} onChange={(e) => handleDiscountChange(e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-white text-right" />
+                  <span className="font-mono text-purple-300">EGP {cart?.discount.toFixed(2) || '0.00'}</span>
                 </div>
               ) : (
                 <div className="grid grid-cols-12 gap-2">
@@ -1876,7 +1894,7 @@ export default function POSPage() {
                       .map((ord) => (
                         <div
                           key={ord.id}
-                          onClick={() => setSelectedReturnOrder(ord)}
+                          onClick={() => { setReturnQuantities({}); setSelectedReturnOrder(ord); }}
                           className="p-3 bg-slate-900/60 hover:bg-white/5 border border-white/5 rounded-xl flex items-center justify-between cursor-pointer transition-all flex-row-reverse"
                         >
                           <div className="text-right">
@@ -1899,6 +1917,16 @@ export default function POSPage() {
                   </div>
 
                   <div>
+                    <p className="text-xs text-gray-300 mb-2">حدد كمية كل صنف تريد إرجاعه (الكيلو يُكتب بالكيلو، مثل 0.25).</p>
+                    {[...new Map(selectedReturnOrder.items.map(item => [item.itemId, item.item.name])).entries()].map(([itemId, name]) => {
+                      const sold = selectedReturnOrder.items.filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.qty, 0);
+                      const returned = selectedReturnOrder.returns.flatMap(ret => ret.items).filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.quantity, 0);
+                      const remaining = Math.max(0, sold - returned);
+                      return <label key={itemId} className="flex justify-between items-center gap-3 mb-2 text-xs text-white">{name} (المتبقي {remaining})<input type="number" min="0" max={remaining} step="any" value={returnQuantities[itemId] || ''} onChange={e => setReturnQuantities(current => ({ ...current, [itemId]: e.target.value }))} className="w-24 bg-slate-900 border border-white/10 rounded-lg p-2 text-white" /></label>;
+                    })}
+                  </div>
+
+                  <div>
                     <label className="block text-xs font-semibold text-gray-300 mb-1">سبب الإرجاع</label>
                     <select value={returnReason} onChange={(e) => setReturnReason(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right">
                       <option value="طلب العميل">طلب العميل</option>
@@ -1914,10 +1942,27 @@ export default function POSPage() {
                     <label htmlFor="restock" className="text-xs text-gray-300">إعادة الخامات والمكونات للمخزن</label>
                   </div>
 
+                  <p className="text-xs text-amber-300">{(() => {
+                    const ids = [...new Set(selectedReturnOrder.items.map(item => item.itemId))];
+                    let gross = 0;
+                    let allReturned = true;
+                    for (const id of ids) {
+                      const lines = selectedReturnOrder.items.filter(item => item.itemId === id);
+                      const sold = lines.reduce((sum, line) => sum + line.qty, 0);
+                      const prior = selectedReturnOrder.returns.flatMap(ret => ret.items).filter(item => item.itemId === id).reduce((sum, item) => sum + item.quantity, 0);
+                      const qty = Number(returnQuantities[id] || 0);
+                      if (Math.abs(prior + qty - sold) >= 1e-7) allReturned = false;
+                      gross += lines.reduce((sum, line) => sum + line.totalPrice, 0) * qty / sold;
+                    }
+                    const remaining = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
+                    const amount = allReturned ? remaining : Math.min(remaining, Math.round(gross / selectedReturnOrder.subtotal * selectedReturnOrder.total * 100) / 100);
+                    return `قيمة المرتجع بعد الخصم: EGP ${Number.isFinite(amount) ? Math.max(0, amount).toFixed(2) : '0.00'}`;
+                  })()}</p>
+
                   <div className="grid grid-cols-2 gap-3 pt-2">
                     <button onClick={() => setSelectedReturnOrder(null)} className="py-2.5 border border-white/10 text-white rounded-xl text-xs">إلغاء</button>
                     <button disabled={submittingReturn} onClick={handleProcessReturn} className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs">
-                      {submittingReturn ? 'جاري الإرجاع...' : `تأكيد استرجاع EGP ${selectedReturnOrder.total.toFixed(2)}`}
+                      {submittingReturn ? 'جاري الإرجاع...' : 'تأكيد إرجاع الأصناف المحددة'}
                     </button>
                   </div>
                 </div>
