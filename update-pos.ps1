@@ -9,7 +9,8 @@ if (-not $isAdmin) {
   $scriptPath = $MyInvocation.MyCommand.Path
   if ($scriptPath) {
     Write-Host "[!] جاري طلب صلاحيات المسؤول (Administrator)..." -ForegroundColor Yellow
-    $proc = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`"" -Verb RunAs -PassThru
+    $escapedRoot = $InstallRoot.Replace('"', '\"')
+    $proc = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`" -InstallRoot `"$escapedRoot`"" -Verb RunAs -PassThru -Wait
     exit $proc.ExitCode
   }
 }

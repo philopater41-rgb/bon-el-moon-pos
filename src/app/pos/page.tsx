@@ -1834,8 +1834,8 @@ export default function POSPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gray-300 mb-1">نسبة الخصم الثابتة (%)</label>
-                    <input type="number" min="0" max="100" value={newCustDiscount} onChange={(e) => setNewCustDiscount(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl py-2 px-3 text-white text-xs text-right" placeholder="مثال: 15" />
+                    <label className="block text-xs font-semibold text-gray-300 mb-1">نسبة خصم العميل (%)</label>
+                    <input type="number" min="0" max="100" step="any" value={newCustDiscount} onChange={(e) => setNewCustDiscount(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl py-2 px-3 text-white text-xs text-right" placeholder="مثال: 15" />
                   </div>
                 </div>
                 <button type="submit" disabled={savingCustomer} className="w-full py-2.5 mt-2 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs">

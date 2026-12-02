@@ -11,6 +11,12 @@ echo [+] جاري فحص وتثبيت متطلبات التشغيل (Node.js LTS
 echo [+] جاري سحب أحدث نسخة من السحابة وبناء النظام للعمل بدون نت...
 echo.
 
+if not exist "%~dp0install-cafe-pos.ps1" (
+    echo [!] Missing install-cafe-pos.ps1. Extract all files from the installer ZIP first.
+    pause
+    exit /b 1
+)
+
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-cafe-pos.ps1"
 if errorlevel 1 (
     echo.

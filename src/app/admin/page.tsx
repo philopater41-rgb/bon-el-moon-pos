@@ -665,6 +665,28 @@ export default function AdminPage() {
     }
   };
 
+  const handleEditCustomerDiscount = async (customer: CustomerSummary) => {
+    const value = window.prompt(`نسبة الخصم الجديدة للعميل ${customer.name} (من 0 إلى 100):`, String(customer.discountRate));
+    if (value === null) return;
+    const rate = Number(value);
+    if (!value.trim() || !Number.isFinite(rate) || rate < 0 || rate > 100) {
+      triggerAlert('error', 'نسبة الخصم يجب أن تكون بين 0 و100');
+      return;
+    }
+    try {
+      const res = await fetch('/api/customers', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: customer.id, discountRate: rate }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشل تعديل الخصم');
+      await fetchCustomersAndReasons();
+      triggerAlert('success', `تم تعديل خصم ${customer.name} إلى ${rate}%`);
+    } catch (error) {
+      triggerAlert('error', error instanceof Error ? error.message : 'فشل تعديل الخصم');
+    }
+  };
+
   // Add Discount Reason Handler
   const handleAddDiscountReason = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2152,7 +2174,7 @@ export default function AdminPage() {
                         <th className="p-3">عدد الطلبات</th>
                         <th className="p-3">إجمالي المسحوبات</th>
                         <th className="p-3">إجمالي الخصم الممنوح</th>
-                        <th className="p-3 text-center">حذف</th>
+                        <th className="p-3 text-center">الإجراءات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
@@ -2187,6 +2209,7 @@ export default function AdminPage() {
                             <td className="p-3 font-mono text-cyan-400">EGP {c.totalSpent?.toFixed(2) || '0.00'}</td>
                             <td className="p-3 font-mono text-rose-400">EGP {c.totalDiscountReceived?.toFixed(2) || '0.00'}</td>
                             <td className="p-3 text-center">
+                              <button type="button" onClick={() => handleEditCustomerDiscount(c)} className="p-1.5 text-amber-400 hover:bg-white/10 rounded-lg" title="تعديل نسبة الخصم" aria-label={`تعديل نسبة خصم ${c.name}`}>تعديل الخصم</button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteCustomer(c.id, c.name)}
@@ -4137,7 +4160,7 @@ export default function AdminPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-gray-300 mb-1">نسبة الخصم %</label>
-                  <input type="number" min="0" max="100" value={newCustDiscount} onChange={(e) => setNewCustDiscount(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right" placeholder="15" />
+                  <input type="number" min="0" max="100" step="any" value={newCustDiscount} onChange={(e) => setNewCustDiscount(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right" placeholder="15" />
                 </div>
               </div>
               <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs mt-2">

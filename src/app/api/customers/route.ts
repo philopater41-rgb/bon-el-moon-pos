@@ -59,13 +59,17 @@ export async function POST(request: Request) {
     if (!name || typeof name !== 'string' || !name.trim()) {
       return NextResponse.json({ error: 'اسم العميل مطلوب' }, { status: 400 });
     }
+    const rate = discountRate === undefined || discountRate === '' ? 0 : Number(discountRate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+      return NextResponse.json({ error: 'نسبة الخصم يجب أن تكون بين 0 و100' }, { status: 400 });
+    }
 
     const customer = await prisma.customer.create({
       data: {
         name: name.trim(),
         phone: phone ? phone.trim() : null,
         type: type || 'INDIVIDUAL',
-        discountRate: typeof discountRate === 'number' ? discountRate : Number(discountRate || 0),
+        discountRate: rate,
         notes: notes ? notes.trim() : null,
       },
     });
@@ -88,6 +92,9 @@ export async function PUT(request: Request) {
 
     if (!id) {
       return NextResponse.json({ error: 'Customer ID is required' }, { status: 400 });
+    }
+    if (discountRate !== undefined && (discountRate === null || discountRate === '' || !Number.isFinite(Number(discountRate)) || Number(discountRate) < 0 || Number(discountRate) > 100)) {
+      return NextResponse.json({ error: 'نسبة الخصم يجب أن تكون بين 0 و100' }, { status: 400 });
     }
 
     const updated = await prisma.customer.update({

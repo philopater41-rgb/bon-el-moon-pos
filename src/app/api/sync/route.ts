@@ -128,18 +128,31 @@ export async function POST(request: Request) {
           }
 
           // 2b. Sanitize items and modifiers
+          const itemIds = [...new Set(order.items.map(item => item.itemId))];
+          const modifierIds = [...new Set(order.items.flatMap(item => (item.modifiers || []).map(mod => mod.modifierId)))];
+          const [itemRecords, modifierRecords, modifierRecipes] = await Promise.all([
+            tx.item.findMany({ where: { id: { in: itemIds } }, include: { recipe: { include: { rawMaterial: true } } } }),
+            tx.modifier.findMany({ where: { id: { in: modifierIds } }, select: { id: true } }),
+            tx.recipeModifier.findMany({ where: { modifierId: { in: modifierIds } } }),
+          ]);
+          const itemsById = new Map(itemRecords.map(item => [item.id, item]));
+          const validModifierIds = new Set(modifierRecords.map(modifier => modifier.id));
+          const legacyByItem = new Map<string, Awaited<ReturnType<typeof findLegacyWeight>>>();
+          for (const item of itemRecords) {
+            if (!item.recipe.length) legacyByItem.set(item.id, await findLegacyWeight(tx, item.id));
+          }
           const sanitizedItems = [];
           for (const item of order.items || []) {
             const validItemId = item.itemId;
-            const itemExists = await tx.item.findUnique({ where: { id: validItemId } });
+            const itemExists = itemsById.get(validItemId);
             if (!itemExists) throw new Error('صنف الطلب غير موجود');
-            const tracked = await tx.recipe.findFirst({ where: { itemId: validItemId, rawMaterial: { name: { endsWith: itemStockMarker(validItemId) } } }, include: { rawMaterial: true } });
-            const weighted = (tracked && ['kg', 'g'].includes(tracked.rawMaterial.deductUnit)) || Boolean(await findLegacyWeight(tx, validItemId));
+            const tracked = itemExists.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(validItemId)));
+            const weighted = (tracked && ['kg', 'g'].includes(tracked.rawMaterial.deductUnit)) || Boolean(legacyByItem.get(validItemId));
             if (!Number.isFinite(item.qty) || item.qty <= 0 || (!weighted && !Number.isInteger(item.qty)) || (weighted && Math.abs(item.qty * 1000 - Math.round(item.qty * 1000)) > 1e-7)) throw new Error('كمية الصنف غير صالحة');
 
             const validModifiers = [];
             for (const mod of item.modifiers || []) {
-              const modExists = await tx.modifier.findUnique({ where: { id: mod.modifierId } });
+              const modExists = validModifierIds.has(mod.modifierId);
               if (!modExists) throw new Error('إضافة الصنف غير موجودة');
               if (modExists) {
                 validModifiers.push({
@@ -193,39 +206,22 @@ export async function POST(request: Request) {
 
           // Only perform inventory deduction if order is COMPLETED
           if (order.status === 'COMPLETED') {
+            const deductions = new Map<string, number>();
+            const addDeduction = (id: string, quantity: number) => deductions.set(id, (deductions.get(id) || 0) + quantity);
             for (const item of order.items) {
-              // Deduct recipe for the item
-              const recipeIngredients = await tx.recipe.findMany({
-                where: { itemId: item.itemId },
-              });
-
-              for (const ing of recipeIngredients) {
-                const totalDeduct = ing.quantity * item.qty;
-                const material = await tx.rawMaterial.findUniqueOrThrow({ where: { id: ing.rawMaterialId } });
-                const result = await tx.rawMaterial.updateMany({ where: { id: ing.rawMaterialId, stockQty: { gte: totalDeduct } }, data: { stockQty: { decrement: totalDeduct } } });
-                if (!result.count) throw new Error(`المخزون غير كافٍ للصنف أو الخامة: ${material.name.replace(/\s*\[product-stock:[^\]]+\]$/, '')}؛ المتاح ${material.stockQty} ${material.deductUnit}`);
+              for (const ing of itemsById.get(item.itemId)!.recipe) addDeduction(ing.rawMaterialId, ing.quantity * item.qty);
+              const legacy = legacyByItem.get(item.itemId);
+              if (legacy) addDeduction(legacy.id, item.qty * 1000);
+              for (const mod of item.modifiers || []) {
+                for (const ing of modifierRecipes.filter(recipe => recipe.modifierId === mod.modifierId)) addDeduction(ing.rawMaterialId, ing.quantity * item.qty);
               }
-
-              const legacy = await findLegacyWeight(tx, item.itemId);
-              if (legacy) {
-                const needed = item.qty * 1000;
-                const changed = await tx.rawMaterial.updateMany({ where: { id: legacy.id, stockQty: { gte: needed } }, data: { stockQty: { decrement: needed } } });
-                if (!changed.count) throw new Error(`المخزون غير كافٍ للصنف: ${legacy.name}؛ المتاح ${legacy.stockQty / 1000} كجم`);
-              }
-
-              // Deduct recipes for any modifiers
-              if (item.modifiers) {
-                for (const mod of item.modifiers) {
-                  const modIngredients = await tx.recipeModifier.findMany({
-                    where: { modifierId: mod.modifierId },
-                  });
-
-                  for (const ing of modIngredients) {
-                    const totalDeduct = ing.quantity * item.qty; // Deducted per item quantity
-                    const changed = await tx.rawMaterial.updateMany({ where: { id: ing.rawMaterialId, stockQty: { gte: totalDeduct } }, data: { stockQty: { decrement: totalDeduct } } });
-                    if (!changed.count) { const material = await tx.rawMaterial.findUniqueOrThrow({ where: { id: ing.rawMaterialId } }); throw new Error(`المخزون غير كافٍ للإضافة: ${material.name}؛ المتاح ${material.stockQty} ${material.deductUnit}`); }
-                  }
-                }
+            }
+            // Atomic conditional updates keep concurrent orders from overselling.
+            for (const [id, quantity] of [...deductions].sort(([a], [b]) => a.localeCompare(b))) {
+              const changed = await tx.rawMaterial.updateMany({ where: { id, stockQty: { gte: quantity } }, data: { stockQty: { decrement: quantity } } });
+              if (!changed.count) {
+                const material = await tx.rawMaterial.findUniqueOrThrow({ where: { id } });
+                throw new Error(`المخزون غير كافٍ للصنف أو الخامة: ${material.name.replace(/\s*\[product-stock:[^\]]+\]$/, '')}؛ المتاح ${material.stockQty} ${material.deductUnit}`);
               }
             }
           }

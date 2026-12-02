@@ -85,10 +85,24 @@ export async function GET(request: Request) {
 
     // If specific date or month is requested, return detailed orders list for that period
     if (dateQuery || monthQuery) {
+      const period = dateQuery || monthQuery!;
+      if (!(dateQuery ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}$/).test(period)) {
+        return NextResponse.json({ error: 'تاريخ غير صالح' }, { status: 400 });
+      }
+      const start = new Date(`${period}${dateQuery ? '' : '-01'}T00:00:00Z`);
+      if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, period.length) !== period) {
+        return NextResponse.json({ error: 'تاريخ غير صالح' }, { status: 400 });
+      }
+      const end = new Date(start);
+      if (dateQuery) end.setUTCDate(end.getUTCDate() + 1);
+      else end.setUTCMonth(end.getUTCMonth() + 1);
+      // Include a UTC margin, then filter exactly in Cairo time below (including DST).
+      const range = { gte: new Date(start.getTime() - 86400000), lt: new Date(end.getTime() + 86400000) };
       const [allOrders, allReturns] = await Promise.all([
         prisma.salesOrder.findMany({
           where: {
             status: { in: ['COMPLETED', 'REFUNDED'] },
+            createdAt: range,
           },
           orderBy: { createdAt: 'desc' },
           include: {
@@ -130,6 +144,7 @@ export async function GET(request: Request) {
           },
         }),
         prisma.orderReturn.findMany({
+          where: { createdAt: range },
           select: {
             id: true,
             refundAmount: true,
