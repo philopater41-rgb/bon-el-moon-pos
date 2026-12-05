@@ -106,7 +106,8 @@ export async function POST(request: Request) {
         if (qty > sold - returned) throw new Error('كمية المرتجع تتجاوز الكمية المباعة المتبقية');
         if (lines.some(line => Math.abs(line.totalPrice / line.qty - lines[0].totalPrice / lines[0].qty) > 0.000001)) throw new Error('الصنف مكرر بأسعار أو إضافات مختلفة؛ لا يمكن تحديد قيمة مرتجعه تلقائياً');
       }
-      if (!requested.size || order.subtotal <= 0) throw new Error('حدد أصناف المرتجع أولاً');
+      const lineTotal = order.items.reduce((sum, line) => sum + line.totalPrice, 0);
+      if (!requested.size || lineTotal <= 0) throw new Error('حدد أصناف المرتجع أولاً');
       const refundGross = [...requested].reduce((sum, [itemId, qty]) => {
         const lines = order.items.filter(item => item.itemId === itemId);
         const sold = lines.reduce((n, line) => n + line.qty, 0);
@@ -118,7 +119,7 @@ export async function POST(request: Request) {
         return Math.abs(prior + (requested.get(line.itemId) || 0) - sold) < 1e-7;
       });
       const remainingRefund = order.total - (order.returnedAmount || 0);
-      const expectedRefund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round(refundGross / order.subtotal * order.total * 100) / 100);
+      const expectedRefund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round(refundGross / lineTotal * order.total * 100) / 100);
       if (Math.abs(expectedRefund - totalRefundVal) > 0.001) throw new Error('قيمة المرتجع لا تطابق الأصناف المحددة');
       const isFullReturn = newReturnedAmount >= order.total - 0.000001;
       const claimed = await tx.salesOrder.updateMany({ where: { id: orderId, returnedAmount: order.returnedAmount, status: order.status }, data: {

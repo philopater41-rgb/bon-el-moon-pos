@@ -61,6 +61,7 @@ export interface LocalCartItem {
   qty: number;
   unitPrice: number;
   totalPrice: number;
+  discountRate?: number;
   comment?: string | null;
   modifiers: LocalCartItemModifier[];
 }

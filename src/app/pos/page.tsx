@@ -185,6 +185,7 @@ export default function POSPage() {
 
   // POS Action inputs
   const [discountVal, setDiscountVal] = useState('');
+  const [discountMode, setDiscountMode] = useState<'percent' | 'amount'>('percent');
   const [discountReason, setDiscountReason] = useState('');
 
   // Receipt print state
@@ -439,11 +440,12 @@ export default function POSPage() {
   ) => {
     if (!cart) return;
 
-    const subtotal = updatedItems.reduce((acc, item) => acc + item.totalPrice, 0);
+    const subtotal = updatedItems.reduce((acc, item) => acc + item.qty * item.unitPrice, 0);
+    const afterItemDiscounts = updatedItems.reduce((acc, item) => acc + item.totalPrice, 0);
     const rate = customDiscountRate !== null ? customDiscountRate : (cart.discountRate || 0);
-    const disc = Math.round((subtotal * (rate / 100)) * 100) / 100;
+    const total = Math.max(0, Math.round(afterItemDiscounts * (1 - rate / 100) * 100) / 100);
+    const disc = Math.round((subtotal - total) * 100) / 100;
     const tax = 0;
-    const total = Math.max(0, subtotal - disc);
 
     const updatedCart: LocalCart = {
       ...cart,
@@ -481,6 +483,7 @@ export default function POSPage() {
       (ci) =>
         ci.itemId === item.id &&
         ci.unitPrice === unitPrice &&
+        !(ci.discountRate || 0) &&
         (ci.comment || '') === comment &&
         ci.modifiers.length === selectedModList.length &&
         ci.modifiers.every((cm) => selectedModList.some((sm) => sm.id === cm.modifierId))
@@ -624,7 +627,7 @@ export default function POSPage() {
         return {
           ...item,
           qty: newQty,
-          totalPrice: newQty * item.unitPrice,
+          totalPrice: newQty * item.unitPrice * (1 - (item.discountRate || 0) / 100),
         };
       }
       return item;
@@ -671,6 +674,30 @@ export default function POSPage() {
     const discount = Math.min(enteredDiscount, 100);
     if (discount !== enteredDiscount) setDiscountVal(String(discount));
     void saveAndRecalculateCart(cart.items, discount);
+  };
+
+  const addDiscountReason = async () => {
+    const entered = window.prompt('اكتب اسم الجهة أو سبب الخصم الجديد:');
+    const reason = entered?.trim();
+    if (!reason) return;
+    try {
+      const response = await fetch('/api/discount-reasons', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر إضافة جهة الخصم');
+      setDiscountReasons(current => [...current, data.reason].sort((a, b) => a.reason.localeCompare(b.reason, 'ar')));
+      await offlineDB.discountReasons.put(data.reason);
+      setDiscountReason(data.reason.reason);
+      if (cart) await saveAndRecalculateCart(cart.items, null, { discountReason: data.reason.reason });
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر إضافة جهة الخصم'); }
+  };
+
+  const handleItemDiscount = (id: string, value: string) => {
+    if (!cart) return;
+    const rate = value === '' ? 0 : Number(value);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) return;
+    void saveAndRecalculateCart(cart.items.map(item => item.id === id
+      ? { ...item, discountRate: rate, totalPrice: item.qty * item.unitPrice * (1 - rate / 100) }
+      : item));
   };
 
   // Customer Select Handler
@@ -729,7 +756,7 @@ export default function POSPage() {
       if (!res.ok) throw new Error(data.error || 'فشل حفظ العميل');
 
       await offlineDB.customers.put(data.customer);
-      setCustomers((prev) => [...prev, data.customer]);
+      setCustomers((prev) => [...prev, data.customer].sort((a, b) => a.name.localeCompare(b.name, 'ar')));
       await handleSelectCustomer(data.customer.id, data.customer);
       setShowAddCustomerModal(false);
       setNewCustName('');
@@ -763,7 +790,7 @@ export default function POSPage() {
       return;
     }
 
-    if (!uncertainOrder && cart.discount > 0 && !discountReason.trim()) {
+    if (!uncertainOrder && cart.discount > 0 && !discountReason.trim() && !cart.items.some(item => (item.discountRate || 0) > 0)) {
       triggerAlert('error', 'اكتب أو اختر سبب الخصم قبل إتمام الفاتورة.');
       return;
     }
@@ -791,7 +818,7 @@ export default function POSPage() {
         status: 'COMPLETED',
         subtotal: isCashOut ? payableAmount : cart.subtotal,
         discount: isCashOut ? 0 : cart.discount,
-        discountReason: cart.discount > 0 ? discountReason.trim() : null,
+        discountReason: cart.discount > 0 ? (discountReason.trim() || 'خصم أصناف') : null,
         tax: cart.tax,
         total: isCashOut ? payableAmount : cart.total,
         createdAt: new Date().toISOString(),
@@ -931,7 +958,8 @@ export default function POSPage() {
       return Math.abs(prior + Number(returnQuantities[itemId] || 0) - line.qty) < 1e-7;
     });
     const remainingRefund = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
-    const refund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round((gross / selectedReturnOrder.subtotal * selectedReturnOrder.total) * 100) / 100);
+    const lineTotal = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
+    const refund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round((gross / lineTotal * selectedReturnOrder.total) * 100) / 100);
     if (!Number.isFinite(refund) || refund <= 0) { triggerAlert('error', 'قيمة المرتجع غير صالحة'); return; }
     setSubmittingReturn(true);
     try {
@@ -950,7 +978,7 @@ export default function POSPage() {
           items: selected.map((oi) => ({
             itemId: oi.itemId,
             quantity: oi.quantity,
-            refundPrice: Math.round(oi.gross * oi.quantity / oi.sold / selectedReturnOrder.subtotal * selectedReturnOrder.total * 100) / 100,
+            refundPrice: Math.round(oi.gross * oi.quantity / oi.sold / lineTotal * selectedReturnOrder.total * 100) / 100,
           })),
         }),
       });
@@ -1168,7 +1196,7 @@ export default function POSPage() {
                   <td>{itDetails?.name || 'صنف'}{item.comment && <span className="receipt-addition">{item.comment}</span>}{item.modifiers.length > 0 && <span className="receipt-addition">إضافة {additionsTotal.toFixed(2)}</span>}</td>
                   <td>{baseUnitPrice.toFixed(2)}</td>
                   <td>{item.qty} {itDetails?.stock?.unit === 'kg' ? 'كجم' : itDetails?.stock?.unit === 'g' ? 'جرام' : 'قطعة'}</td>
-                  <td>{item.totalPrice.toFixed(2)}</td>
+                  <td>{(item.qty * item.unitPrice).toFixed(2)}</td>
                 </tr>
               );
             })}
@@ -1555,7 +1583,7 @@ export default function POSPage() {
                     className="w-full bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500 text-right"
                   >
                     <option value="">👤 اختيار عميل مسجل (خصم تلقائي)...</option>
-                    {customers.map((c) => (
+                    {[...customers].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} ({getCustomerTypeLabel(c.type)} - خصم {c.discountRate}%)
                       </option>
@@ -1606,6 +1634,12 @@ export default function POSPage() {
                         <button onClick={() => handleRemoveItem(item.id)} className="mr-1 text-gray-500 hover:text-rose-400"><Trash2 className="w-3 h-3" /></button>
                       </div>
                     </div>
+                    <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">خصم الصنف %
+                      <input type="number" min="0" max="100" step="any" value={item.discountRate || ''} onChange={e => handleItemDiscount(item.id, e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" placeholder="0" />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">أو خصم الصنف بالجنيه
+                      <input type="number" min="0" max={item.qty * item.unitPrice} step="0.01" value={((item.qty * item.unitPrice * (item.discountRate || 0) / 100) || 0).toFixed(2)} onChange={e => { const gross = item.qty * item.unitPrice; const amount = Number(e.target.value); if (gross > 0 && Number.isFinite(amount) && amount >= 0 && amount <= gross) handleItemDiscount(item.id, String(amount / gross * 100)); }} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" />
+                    </label>
                   </div>
                 ))
               ) : (
@@ -1618,6 +1652,14 @@ export default function POSPage() {
 
             {/* Pricing, Discounts & Payment Selection Section */}
             <div className="p-3.5 border-t border-white/5 bg-[#0c0907] shrink-0 space-y-3">
+              <div className="flex items-center gap-2 text-xs text-amber-300">
+                <label htmlFor="invoice-discount-mode">طريقة خصم الفاتورة</label>
+                <select id="invoice-discount-mode" value={discountMode} onChange={e => setDiscountMode(e.target.value as 'percent' | 'amount')} className="bg-slate-900 rounded p-1 text-white"><option value="percent">نسبة %</option><option value="amount">مبلغ جنيه</option></select>
+                {discountMode === 'amount' && <input aria-label="مبلغ خصم الفاتورة" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="0.01" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.discountRate ? Math.round(cart.items.reduce((sum, line) => sum + line.totalPrice, 0) * cart.discountRate) / 100 : ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const amount = Number(e.target.value); if (base > 0 && Number.isFinite(amount) && amount >= 0 && amount <= base) handleDiscountChange(String(amount / base * 100)); }} placeholder="جنيه" />}
+              </div>
+              {discountMode === 'amount' && <label className="flex items-center gap-2 text-xs text-amber-300">أو السعر المطلوب بعد الخصم
+                <input aria-label="السعر المطلوب بعد الخصم" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="0.01" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.total || ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const price = Number(e.target.value); if (base > 0 && Number.isFinite(price) && price >= 0 && price <= base) handleDiscountChange(String((base - price) / base * 100)); }} />
+              </label>}
               {/* Discount selection */}
               {selectedCustomerId ? (
                 <div className="p-2.5 bg-purple-500/10 border border-purple-500/20 rounded-xl flex items-center justify-between text-xs flex-row-reverse">
@@ -1655,7 +1697,7 @@ export default function POSPage() {
                       }}
                       className="w-full bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500 text-right"
                     >
-                      <option value="">سبب الخصم الثابت...</option>
+                      <option value="">سبب الخصم...</option>
                       {discountReasons.map((dr) => (
                         <option key={dr.id} value={dr.reason}>
                           {dr.reason} {dr.rate ? `(${dr.rate}%)` : ''}
@@ -1664,6 +1706,7 @@ export default function POSPage() {
                       <option value="خصم مباشر">خصم مباشر</option>
                     </select>
                   </div>
+                  <button type="button" onClick={() => void addDiscountReason()} className="col-span-12 text-amber-300 text-xs underline text-right">+ إضافة جهة أو سبب خصم</button>
                 </div>
               )}
 
@@ -1675,7 +1718,7 @@ export default function POSPage() {
                 </div>
                 {cart && cart.discount > 0 && (
                   <div className="flex justify-between text-xs text-rose-400 flex-row-reverse">
-                    <span>الخصم ({cart.discountRate || 0}%) {discountReason ? `- ${discountReason}` : ''}</span>
+                    <span>إجمالي خصم الأصناف والفاتورة {discountReason ? `- ${discountReason}` : ''}</span>
                     <span>-EGP {cart.discount.toFixed(2)}</span>
                   </div>
                 )}
@@ -1955,7 +1998,8 @@ export default function POSPage() {
                       gross += lines.reduce((sum, line) => sum + line.totalPrice, 0) * qty / sold;
                     }
                     const remaining = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
-                    const amount = allReturned ? remaining : Math.min(remaining, Math.round(gross / selectedReturnOrder.subtotal * selectedReturnOrder.total * 100) / 100);
+                    const lineTotal = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
+                    const amount = allReturned ? remaining : Math.min(remaining, Math.round(gross / lineTotal * selectedReturnOrder.total * 100) / 100);
                     return `قيمة المرتجع بعد الخصم: EGP ${Number.isFinite(amount) ? Math.max(0, amount).toFixed(2) : '0.00'}`;
                   })()}</p>
 

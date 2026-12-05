@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useState, useEffect, useCallback, useSyncExternalStore, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { addCalendarDays, cairoDateKey } from '@/lib/cairo-date';
@@ -37,7 +37,7 @@ interface OrderView {
   subtotal: number; discount: number; discountReason: string | null; tax: number; total: number;
   shift: { cashierName: string | null; user: { name: string } } | null;
   customer: { name: string; phone?: string | null } | null; table: { name: string } | null;
-  items: Array<{ id: string; qty: number; totalPrice: number; item: { name: string } | null;
+  items: Array<{ id: string; qty: number; unitPrice: number; totalPrice: number; item: { name: string } | null;
     modifiers: Array<{ modifier: { name: string } | null }> }>;
 }
 interface ReturnView { id: string; orderId: string; receiptNumber: string | null; cashierName: string | null;
@@ -449,6 +449,7 @@ export default function AdminPage() {
       setLoadingCosts(false);
     }
   }, []);
+  const productCostsRequested = useRef(false);
 
   // Fetch Inventory & Raw Materials
   const fetchInventory = useCallback(async () => {
@@ -506,7 +507,8 @@ export default function AdminPage() {
 
   useEffect(() => {
     return scheduleEffect(() => {
-      if (activeTab === 'profitability' || activeTab === 'inventory') { void fetchProductCosts(); void fetchInventory(); }
+      if ((activeTab === 'profitability' || activeTab === 'inventory') && !productCostsRequested.current) { productCostsRequested.current = true; void fetchProductCosts(); }
+      if (activeTab === 'inventory') void fetchInventory();
       if (activeTab === 'reports') void fetchDetailedReport();
     });
   }, [activeTab, fetchProductCosts, fetchDetailedReport, fetchInventory]);
@@ -2379,6 +2381,7 @@ export default function AdminPage() {
                     <p className="text-xs text-gray-400">محسوبة تلقائياً من مقادير الوصفة (Recipes) وتكلفة شراء الخامات</p>
                   </div>
                   <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => { void fetchProductCosts(); void fetchInventory(); }} disabled={loadingCosts} className="px-3 py-2 rounded-xl border border-amber-500/40 text-amber-300 text-xs font-bold disabled:opacity-50">تحديث البيانات</button>
                     <button
                       onClick={() => {
                         setNewItemName('');
@@ -4586,7 +4589,7 @@ export default function AdminPage() {
                         {oi.qty}
                       </td>
                       <td className="py-1 text-left font-mono font-bold text-gray-900">
-                        EGP {oi.totalPrice.toFixed(2)}
+                        EGP {(oi.qty * oi.unitPrice).toFixed(2)}
                       </td>
                     </tr>
                   ))}
