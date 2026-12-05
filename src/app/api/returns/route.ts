@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { itemStockMarker } from '@/lib/item-stock';
 import { findLegacyWeight } from '@/lib/legacy-weight';
+import { returnedByLine } from '@/lib/return-lines';
+import { randomUUID } from 'crypto';
 
 // GET: Fetch all order returns
 export async function GET(request: Request) {
@@ -92,37 +94,35 @@ export async function POST(request: Request) {
       const returnShift = await tx.shift.findUnique({ where: { id: returnShiftId } });
       if (!returnShift || returnShift.closedAt) throw new Error('يجب تسجيل المرتجع في وردية مفتوحة');
       const requested = new Map<string, number>();
+      const previous = returnedByLine(order.items, order.returns.flatMap(ret => ret.items));
       for (const it of items || []) {
         const qty = Number(it.quantity);
         if (!it.itemId || !Number.isFinite(qty) || qty <= 0 || Math.abs(qty * 1000 - Math.round(qty * 1000)) > 1e-7 || !Number.isFinite(Number(it.refundPrice)) || Number(it.refundPrice) < 0) throw new Error('بيانات صنف المرتجع غير صالحة');
+        const candidates = order.items.filter(line => line.itemId === it.itemId);
+        const line = it.lineId ? candidates.find(candidate => candidate.id === it.lineId) : candidates.length === 1 ? candidates[0] : undefined;
+        if (!line || line.id.includes(':')) throw new Error('حدد سطر الصنف المطلوب إرجاعه');
         const tracked = await tx.recipe.findFirst({ where: { itemId: it.itemId, rawMaterial: { name: { endsWith: itemStockMarker(it.itemId) } } }, include: { rawMaterial: true } });
         if ((!tracked || !['kg', 'g'].includes(tracked.rawMaterial.deductUnit)) && !(await findLegacyWeight(tx, it.itemId, true)) && !Number.isInteger(qty)) throw new Error('كمية القطع المرتجعة يجب أن تكون عددًا صحيحًا');
-        requested.set(it.itemId, (requested.get(it.itemId) || 0) + qty);
+        requested.set(line.id, (requested.get(line.id) || 0) + qty);
       }
-      for (const [itemId, qty] of requested) {
-        const lines = order.items.filter(it => it.itemId === itemId);
-        const sold = lines.reduce((sum, it) => sum + it.qty, 0);
-        const returned = order.returns.flatMap(r => r.items).filter(it => it.itemId === itemId).reduce((sum, it) => sum + it.quantity, 0);
-        if (qty > sold - returned) throw new Error('كمية المرتجع تتجاوز الكمية المباعة المتبقية');
-        if (lines.some(line => Math.abs(line.totalPrice / line.qty - lines[0].totalPrice / lines[0].qty) > 0.000001)) throw new Error('الصنف مكرر بأسعار أو إضافات مختلفة؛ لا يمكن تحديد قيمة مرتجعه تلقائياً');
+      for (const [lineId, qty] of requested) {
+        const line = order.items.find(item => item.id === lineId)!;
+        if (qty > line.qty - (previous.get(lineId) || 0) + 1e-8) throw new Error('كمية المرتجع تتجاوز الكمية المباعة المتبقية');
       }
       const lineTotal = order.items.reduce((sum, line) => sum + line.totalPrice, 0);
       if (!requested.size || lineTotal <= 0) throw new Error('حدد أصناف المرتجع أولاً');
-      const refundGross = [...requested].reduce((sum, [itemId, qty]) => {
-        const lines = order.items.filter(item => item.itemId === itemId);
-        const sold = lines.reduce((n, line) => n + line.qty, 0);
-        return sum + lines.reduce((n, line) => n + line.totalPrice, 0) * qty / sold;
+      const refundGross = [...requested].reduce((sum, [lineId, qty]) => {
+        const line = order.items.find(item => item.id === lineId)!;
+        return sum + line.totalPrice * qty / line.qty;
       }, 0);
       const allReturned = order.items.every(line => {
-        const sold = order.items.filter(item => item.itemId === line.itemId).reduce((sum, item) => sum + item.qty, 0);
-        const prior = order.returns.flatMap(ret => ret.items).filter(item => item.itemId === line.itemId).reduce((sum, item) => sum + item.quantity, 0);
-        return Math.abs(prior + (requested.get(line.itemId) || 0) - sold) < 1e-7;
+        return Math.abs((previous.get(line.id) || 0) + (requested.get(line.id) || 0) - line.qty) < 1e-7;
       });
       const remainingRefund = order.total - (order.returnedAmount || 0);
       const expectedRefund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round(refundGross / lineTotal * order.total * 100) / 100);
       if (Math.abs(expectedRefund - totalRefundVal) > 0.001) throw new Error('قيمة المرتجع لا تطابق الأصناف المحددة');
       const isFullReturn = newReturnedAmount >= order.total - 0.000001;
-      const claimed = await tx.salesOrder.updateMany({ where: { id: orderId, returnedAmount: order.returnedAmount, status: order.status }, data: {
+      const claimed = await tx.salesOrder.updateMany({ where: { id: orderId, returnedAmount: order.returnedAmount, total: order.total, status: order.status }, data: {
         returnStatus: isFullReturn ? 'FULL' : 'PARTIAL', returnedAmount: newReturnedAmount,
         returnReason: reason.trim(), status: isFullReturn ? 'REFUNDED' : order.status,
       } });
@@ -132,17 +132,21 @@ export async function POST(request: Request) {
           orderId, receiptNumber: order.receiptNumber, shiftId: returnShiftId,
           refundAmount: totalRefundVal, paymentMethod, reason: reason.trim(), cashierName: cashierName || null,
           restockItems: Boolean(restockItems),
-          items: { create: (items || []).map((it: { itemId: string; quantity: number; refundPrice: number }) => ({ itemId: it.itemId, quantity: Number(it.quantity), refundPrice: Number(it.refundPrice) })) },
+          items: { create: [...requested].map(([lineId, quantity]) => { const line = order.items.find(item => item.id === lineId)!; return { id: `line1:${lineId}:${randomUUID()}`, itemId: line.itemId, quantity, refundPrice: Math.round(line.totalPrice * quantity / line.qty / lineTotal * order.total * 100) / 100 }; }) },
         }, include: { items: true },
       });
       if (restockItems) {
-        for (const [itemId, qty] of requested) {
+        for (const [lineId, qty] of requested) {
+          const line = order.items.find(item => item.id === lineId)!;
+          const itemId = line.itemId;
           const ingredients = await tx.recipe.findMany({ where: { itemId } });
           for (const ing of ingredients) await tx.rawMaterial.update({ where: { id: ing.rawMaterialId }, data: { stockQty: { increment: ing.quantity * qty } } });
           const legacy = await findLegacyWeight(tx, itemId, true);
           if (legacy) await tx.rawMaterial.update({ where: { id: legacy.id }, data: { stockQty: { increment: qty * 1000 } } });
-          // Item-level returns cannot identify which modifier was returned when
-          // identical products have different modifiers. Avoid inventing stock.
+          for (const modifier of line.modifiers) {
+            const ingredients = await tx.recipeModifier.findMany({ where: { modifierId: modifier.modifierId } });
+            for (const ing of ingredients) await tx.rawMaterial.update({ where: { id: ing.rawMaterialId }, data: { stockQty: { increment: ing.quantity * qty } } });
+          }
         }
       }
       return orderReturn;

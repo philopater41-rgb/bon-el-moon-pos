@@ -7,6 +7,7 @@ import { useAppStore } from '@/lib/store';
 import { useOfflineSync } from '@/hooks/useOfflineSync';
 import { createBarcodeScanner } from '@/lib/barcode-scanner';
 import { parseWeightInput } from '@/lib/weight-quantity';
+import { returnedByLine } from '@/lib/return-lines';
 import {
   offlineDB,
   type LocalCategory,
@@ -54,8 +55,9 @@ interface ReturnableOrder {
   subtotal: number;
   returnedAmount: number;
   paymentMethod: PaymentMethodType;
-  items: Array<{ itemId: string; qty: number; totalPrice: number; item: { name: string } }>;
-  returns: Array<{ items: Array<{ itemId: string; quantity: number }> }>;
+  shiftId: string;
+  items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
+  returns: Array<{ items: Array<{ id: string; itemId: string; quantity: number }> }>;
 }
 
 // Native browser UUID
@@ -164,6 +166,8 @@ export default function POSPage() {
   const [recentCompletedOrders, setRecentCompletedOrders] = useState<ReturnableOrder[]>([]);
   const [selectedReturnOrder, setSelectedReturnOrder] = useState<ReturnableOrder | null>(null);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
+  const [correctionLineId, setCorrectionLineId] = useState('');
+  const [replacementItemId, setReplacementItemId] = useState('');
   const [returnReason, setReturnReason] = useState('طلب العميل');
   const [returnRestock, setReturnRestock] = useState(true);
   const [submittingReturn, setSubmittingReturn] = useState(false);
@@ -932,6 +936,7 @@ export default function POSPage() {
     setShowReturnModal(true);
     setSelectedReturnOrder(null);
     setReturnQuantities({});
+    setCorrectionLineId(''); setReplacementItemId('');
     try {
       const res = await fetch('/api/sales-orders?take=20');
       if (res.ok) {
@@ -945,17 +950,14 @@ export default function POSPage() {
 
   const handleProcessReturn = async () => {
     if (!selectedReturnOrder || !activeShift) return;
-    const grouped = new Map<string, { qty: number; total: number }>();
-    for (const item of selectedReturnOrder.items) {
-      const current = grouped.get(item.itemId) || { qty: 0, total: 0 };
-      grouped.set(item.itemId, { qty: current.qty + item.qty, total: current.total + item.totalPrice });
-    }
-    const selected = [...grouped].map(([itemId, line]) => ({ itemId, quantity: Number(returnQuantities[itemId] || 0), gross: line.total, sold: line.qty })).filter(line => line.quantity > 0);
+    let previous: Map<string, number>;
+    try { previous = returnedByLine(selectedReturnOrder.items, selectedReturnOrder.returns.flatMap(ret => ret.items)); }
+    catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تحديد سطور المرتجع'); return; }
+    const selected = selectedReturnOrder.items.map(line => ({ lineId: line.id, itemId: line.itemId, quantity: Number(returnQuantities[line.id] || 0), gross: line.totalPrice, sold: line.qty })).filter(line => line.quantity > 0);
     if (!selected.length) { triggerAlert('error', 'اختار كمية صنف واحد على الأقل'); return; }
     const gross = selected.reduce((sum, line) => sum + line.gross * line.quantity / line.sold, 0);
-    const allReturned = [...grouped].every(([itemId, line]) => {
-      const prior = selectedReturnOrder.returns.flatMap(ret => ret.items).filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.quantity, 0);
-      return Math.abs(prior + Number(returnQuantities[itemId] || 0) - line.qty) < 1e-7;
+    const allReturned = selectedReturnOrder.items.every(line => {
+      return Math.abs((previous.get(line.id) || 0) + Number(returnQuantities[line.id] || 0) - line.qty) < 1e-7;
     });
     const remainingRefund = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
     const lineTotal = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
@@ -977,6 +979,7 @@ export default function POSPage() {
           restockItems: returnRestock,
           items: selected.map((oi) => ({
             itemId: oi.itemId,
+            lineId: oi.lineId,
             quantity: oi.quantity,
             refundPrice: Math.round(oi.gross * oi.quantity / oi.sold / lineTotal * selectedReturnOrder.total * 100) / 100,
           })),
@@ -1002,6 +1005,33 @@ export default function POSPage() {
     } finally {
       setSubmittingReturn(false);
     }
+  };
+
+  const handleCorrectOrder = async () => {
+    if (!selectedReturnOrder || !activeShift) return;
+    const line = selectedReturnOrder.items.find(item => item.id === correctionLineId);
+    const replacement = items.find(item => item.id === replacementItemId);
+    if (!line || !replacement || line.itemId === replacement.id) { triggerAlert('error', 'اختر السطر والصنف البديل'); return; }
+    if (selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length) { triggerAlert('error', 'التصحيح متاح فقط في وردية الفاتورة المفتوحة وقبل تسجيل أي مرتجع'); return; }
+    const lineSum = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
+    const originalGross = line.qty * line.unitPrice;
+    if (lineSum <= 0 || originalGross <= 0) { triggerAlert('error', 'لا يمكن حساب فرق هذه الفاتورة تلقائياً'); return; }
+    const newLine = replacement.price * line.qty * line.totalPrice / originalGross;
+    const newTotal = Math.round((lineSum - line.totalPrice + newLine) * selectedReturnOrder.total / lineSum * 100) / 100;
+    const delta = Math.round((newTotal - selectedReturnOrder.total) * 100) / 100;
+    const settlement = delta > 0 ? `تحصيل ${delta.toFixed(2)} جنيه من العميل` : delta < 0 ? `إرجاع ${Math.abs(delta).toFixed(2)} جنيه للعميل` : 'لا يوجد فرق سعر';
+    if (!window.confirm(`استبدال كل كمية ${line.item.name} بالصنف ${replacement.name}؟\n${settlement}\nسيتم إلغاء إضافات السطر الأصلي وتحديث المخزون.`)) return;
+    setSubmittingReturn(true);
+    try {
+      const response = await fetch(`/api/sales-orders/${selectedReturnOrder.id}/correct`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lineId: line.id, oldItemId: line.itemId, replacementId: replacement.id, shiftId: activeShift.id, expectedTotal: selectedReturnOrder.total, expectedReplacementPrice: replacement.price }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر تصحيح الفاتورة');
+      triggerAlert('success', `تم تعديل الفاتورة. ${settlement}`);
+      setSelectedReturnOrder(null); setShowReturnModal(false); setCorrectionLineId(''); setReplacementItemId('');
+      void loadPOSData();
+      try { const shiftResponse = await fetch('/api/shifts/active'); if (shiftResponse.ok) { const shiftData = await shiftResponse.json(); if (shiftData.activeShift) setActiveShift(shiftData.activeShift); } } catch { /* The correction is already saved; the shift refresh can retry later. */ }
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تصحيح الفاتورة'); }
+    finally { setSubmittingReturn(false); }
   };
 
   // Open shift submit
@@ -1961,12 +1991,20 @@ export default function POSPage() {
 
                   <div>
                     <p className="text-xs text-gray-300 mb-2">حدد كمية كل صنف تريد إرجاعه (الكيلو يُكتب بالكيلو، مثل 0.25).</p>
-                    {[...new Map(selectedReturnOrder.items.map(item => [item.itemId, item.item.name])).entries()].map(([itemId, name]) => {
-                      const sold = selectedReturnOrder.items.filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.qty, 0);
-                      const returned = selectedReturnOrder.returns.flatMap(ret => ret.items).filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.quantity, 0);
-                      const remaining = Math.max(0, sold - returned);
-                      return <label key={itemId} className="flex justify-between items-center gap-3 mb-2 text-xs text-white">{name} (المتبقي {remaining})<input type="number" min="0" max={remaining} step="any" value={returnQuantities[itemId] || ''} onChange={e => setReturnQuantities(current => ({ ...current, [itemId]: e.target.value }))} className="w-24 bg-slate-900 border border-white/10 rounded-lg p-2 text-white" /></label>;
+                    {selectedReturnOrder.items.map(line => {
+                      let prior = 0; let ambiguous = false;
+                      try { prior = returnedByLine(selectedReturnOrder.items, selectedReturnOrder.returns.flatMap(ret => ret.items)).get(line.id) || 0; } catch { ambiguous = true; }
+                      const remaining = Math.max(0, line.qty - prior);
+                      const details = line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ');
+                      return <label key={line.id} className="flex justify-between items-center gap-3 mb-2 text-xs text-white">{line.item.name}{details ? ` (+ ${details})` : ''} — {line.totalPrice.toFixed(2)} ج (المتبقي {ambiguous ? 'غير محدد' : remaining})<input disabled={ambiguous} type="number" min="0" max={remaining} step="any" value={returnQuantities[line.id] || ''} onChange={e => setReturnQuantities(current => ({ ...current, [line.id]: e.target.value }))} className="w-24 bg-slate-900 border border-white/10 rounded-lg p-2 text-white" /></label>;
                     })}
+                  </div>
+
+                  <div className="rounded-xl border border-cyan-500/30 p-3 space-y-2">
+                    <p className="text-xs text-cyan-300">تصحيح صنف بعد التأكيد (كل كمية السطر، قبل المرتجعات وفي نفس الوردية)</p>
+                    <select aria-label="السطر المراد تصحيحه" value={correctionLineId} onChange={e => setCorrectionLineId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر السطر الخطأ</option>{selectedReturnOrder.items.map(line => <option key={line.id} value={line.id}>{line.item.name} — {line.qty} — {line.totalPrice.toFixed(2)} ج {line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ')}</option>)}</select>
+                    <select aria-label="الصنف البديل" value={replacementItemId} onChange={e => setReplacementItemId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر الصنف البديل</option>{[...items].sort((a,b) => a.name.localeCompare(b.name, 'ar')).map(item => <option key={item.id} value={item.id}>{item.name} — {item.price.toFixed(2)} ج</option>)}</select>
+                    <button type="button" disabled={submittingReturn || !correctionLineId || !replacementItemId} onClick={() => void handleCorrectOrder()} className="rounded-lg bg-cyan-700 px-3 py-2 text-xs text-white disabled:opacity-40">مراجعة فرق السعر وتصحيح السطر</button>
                   </div>
 
                   <div>
@@ -1986,16 +2024,14 @@ export default function POSPage() {
                   </div>
 
                   <p className="text-xs text-amber-300">{(() => {
-                    const ids = [...new Set(selectedReturnOrder.items.map(item => item.itemId))];
                     let gross = 0;
                     let allReturned = true;
-                    for (const id of ids) {
-                      const lines = selectedReturnOrder.items.filter(item => item.itemId === id);
-                      const sold = lines.reduce((sum, line) => sum + line.qty, 0);
-                      const prior = selectedReturnOrder.returns.flatMap(ret => ret.items).filter(item => item.itemId === id).reduce((sum, item) => sum + item.quantity, 0);
-                      const qty = Number(returnQuantities[id] || 0);
-                      if (Math.abs(prior + qty - sold) >= 1e-7) allReturned = false;
-                      gross += lines.reduce((sum, line) => sum + line.totalPrice, 0) * qty / sold;
+                    let previous: Map<string, number>;
+                    try { previous = returnedByLine(selectedReturnOrder.items, selectedReturnOrder.returns.flatMap(ret => ret.items)); } catch { return 'يوجد مرتجع قديم غير محدد السطر؛ يلزم مراجعته.'; }
+                    for (const line of selectedReturnOrder.items) {
+                      const qty = Number(returnQuantities[line.id] || 0);
+                      if (Math.abs((previous.get(line.id) || 0) + qty - line.qty) >= 1e-7) allReturned = false;
+                      gross += line.totalPrice * qty / line.qty;
                     }
                     const remaining = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
                     const lineTotal = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
