@@ -53,6 +53,7 @@ export async function GET() {
                   include: {
                     rawMaterial: {
                       select: {
+                        name: true,
                         costPerPurchaseUnit: true,
                         conversionFactor: true,
                       },
@@ -175,7 +176,9 @@ export async function GET() {
       for (const oi of order.items) {
         let itemUnitCost = 0;
         if (oi.item.recipe && oi.item.recipe.length > 0) {
+          const hasIngredients = oi.item.recipe.some(r => !r.rawMaterial.name.endsWith(`[product-stock:${oi.item.id}]`));
           for (const r of oi.item.recipe) {
+            if (hasIngredients && r.rawMaterial.name.endsWith(`[product-stock:${oi.item.id}]`)) continue;
             const costPerDeduct =
               r.rawMaterial.conversionFactor > 0
                 ? (r.rawMaterial.costPerPurchaseUnit || 0) / r.rawMaterial.conversionFactor

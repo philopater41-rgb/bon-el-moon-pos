@@ -126,7 +126,9 @@ export async function GET(request: Request) {
           // Calculate unit cost from recipe
           let unitCost = 0;
           if (oi.item.recipe) {
+            const hasIngredients = oi.item.recipe.some(r => !r.rawMaterial.name.endsWith(`[product-stock:${oi.item.id}]`));
             for (const r of oi.item.recipe) {
+              if (hasIngredients && r.rawMaterial.name.endsWith(`[product-stock:${oi.item.id}]`)) continue;
               const costPerDeduct =
                 r.rawMaterial.conversionFactor > 0
                   ? (r.rawMaterial.costPerPurchaseUnit || 0) / r.rawMaterial.conversionFactor

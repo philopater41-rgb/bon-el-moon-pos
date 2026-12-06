@@ -138,6 +138,7 @@ export default function POSPage() {
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustType, setNewCustType] = useState('INDIVIDUAL');
+  const [customCustType, setCustomCustType] = useState('');
   const [newCustDiscount, setNewCustDiscount] = useState('0');
   const [newCustNotes, setNewCustNotes] = useState('');
   const [savingCustomer, setSavingCustomer] = useState(false);
@@ -483,7 +484,8 @@ export default function POSPage() {
     const modPriceImpact = selectedModList.reduce((acc, m) => acc + m.priceImpact, 0);
     const unitPrice = customUnitPrice ?? (item.price + modPriceImpact);
 
-    const existingIndex = cart.items.findIndex(
+    // Each weighed package is a separate line, even for the same product.
+    const existingIndex = item.stock && ['kg', 'g'].includes(item.stock.unit) ? -1 : cart.items.findIndex(
       (ci) =>
         ci.itemId === item.id &&
         ci.unitPrice === unitPrice &&
@@ -735,7 +737,7 @@ export default function POSPage() {
       case 'HOSPITAL': return 'مستشفيات';
       case 'CAFE': return 'كافيهات';
       case 'INDIVIDUAL': return 'زبون مميز';
-      default: return 'عميل';
+      default: return type || 'عميل';
     }
   };
 
@@ -751,7 +753,7 @@ export default function POSPage() {
         body: JSON.stringify({
           name: newCustName.trim(),
           phone: newCustPhone.trim() || null,
-          type: newCustType,
+          type: newCustType === 'OTHER' && customCustType.trim() ? customCustType.trim() : newCustType,
           discountRate: parseFloat(newCustDiscount) || 0,
           notes: newCustNotes.trim() || null,
         }),
@@ -1668,7 +1670,7 @@ export default function POSPage() {
                       <input type="number" min="0" max="100" step="any" value={item.discountRate || ''} onChange={e => handleItemDiscount(item.id, e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" placeholder="0" />
                     </label>
                     <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">أو خصم الصنف بالجنيه
-                      <input type="number" min="0" max={item.qty * item.unitPrice} step="0.01" value={((item.qty * item.unitPrice * (item.discountRate || 0) / 100) || 0).toFixed(2)} onChange={e => { const gross = item.qty * item.unitPrice; const amount = Number(e.target.value); if (gross > 0 && Number.isFinite(amount) && amount >= 0 && amount <= gross) handleItemDiscount(item.id, String(amount / gross * 100)); }} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" />
+                      <input type="number" min="0" max={item.qty * item.unitPrice} step="1" value={Number(((item.qty * item.unitPrice * (item.discountRate || 0) / 100) || 0).toFixed(2))} onChange={e => { const gross = item.qty * item.unitPrice; const amount = Number(e.target.value); if (gross > 0 && Number.isInteger(amount) && amount >= 0 && amount <= gross) handleItemDiscount(item.id, String(amount / gross * 100)); }} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" />
                     </label>
                   </div>
                 ))
@@ -1685,7 +1687,7 @@ export default function POSPage() {
               <div className="flex items-center gap-2 text-xs text-amber-300">
                 <label htmlFor="invoice-discount-mode">طريقة خصم الفاتورة</label>
                 <select id="invoice-discount-mode" value={discountMode} onChange={e => setDiscountMode(e.target.value as 'percent' | 'amount')} className="bg-slate-900 rounded p-1 text-white"><option value="percent">نسبة %</option><option value="amount">مبلغ جنيه</option></select>
-                {discountMode === 'amount' && <input aria-label="مبلغ خصم الفاتورة" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="0.01" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.discountRate ? Math.round(cart.items.reduce((sum, line) => sum + line.totalPrice, 0) * cart.discountRate) / 100 : ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const amount = Number(e.target.value); if (base > 0 && Number.isFinite(amount) && amount >= 0 && amount <= base) handleDiscountChange(String(amount / base * 100)); }} placeholder="جنيه" />}
+                {discountMode === 'amount' && <input aria-label="مبلغ خصم الفاتورة" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="1" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.discountRate ? Math.round(cart.items.reduce((sum, line) => sum + line.totalPrice, 0) * cart.discountRate) / 100 : ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const amount = Number(e.target.value); if (base > 0 && Number.isInteger(amount) && amount >= 0 && amount <= base) handleDiscountChange(String(amount / base * 100)); }} placeholder="جنيه" />}
               </div>
               {discountMode === 'amount' && <label className="flex items-center gap-2 text-xs text-amber-300">أو السعر المطلوب بعد الخصم
                 <input aria-label="السعر المطلوب بعد الخصم" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="0.01" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.total || ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const price = Number(e.target.value); if (base > 0 && Number.isFinite(price) && price >= 0 && price <= base) handleDiscountChange(String((base - price) / base * 100)); }} />
@@ -1921,6 +1923,7 @@ export default function POSPage() {
                       <option value="COMPANY">شركة / مؤسسة</option>
                       <option value="HOSPITAL">مستشفى / أطباء</option>
                       <option value="CAFE">كافيه / مطعم</option>
+                      {[...new Set(customers.map(c => c.type))].filter(type => !['INDIVIDUAL','COMPANY','HOSPITAL','CAFE','OTHER'].includes(type)).sort((a,b) => a.localeCompare(b,'ar')).map(type => <option key={type} value={type}>{type}</option>)}
                       <option value="OTHER">أخرى</option>
                     </select>
                   </div>
@@ -1929,6 +1932,7 @@ export default function POSPage() {
                     <input type="number" min="0" max="100" step="any" value={newCustDiscount} onChange={(e) => setNewCustDiscount(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl py-2 px-3 text-white text-xs text-right" placeholder="مثال: 15" />
                   </div>
                 </div>
+                {newCustType === 'OTHER' && <input aria-label="فئة عميل جديدة" value={customCustType} onChange={e => setCustomCustType(e.target.value)} placeholder="اسم الفئة الجديدة" className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" />}
                 <button type="submit" disabled={savingCustomer} className="w-full py-2.5 mt-2 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs">
                   {savingCustomer ? 'جاري الحفظ...' : 'حفظ وتطبيق الخصم'}
                 </button>

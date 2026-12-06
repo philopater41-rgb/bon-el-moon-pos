@@ -46,7 +46,6 @@ export async function POST(request: Request) {
     }
 
     const stockInput = parseStock(stock);
-    if (stockInput && Array.isArray(recipe) && recipe.some(r => r.rawMaterialId && Number(r.quantity) > 0)) return NextResponse.json({ error: 'تتبع رصيد الصنف لا يجتمع مع وصفة خامات؛ استخدم أحدهما.' }, { status: 400 });
     const normalizedBarcode = typeof barcode === 'string' ? barcode.trim() : '';
     if (normalizedBarcode && !(await getBarcodes())) return NextResponse.json({ error: 'يلزم تجهيز قاعدة البيانات لدعم الباركود أولاً.' }, { status: 503 });
     if (normalizedBarcode) {
@@ -152,8 +151,6 @@ export async function PUT(request: Request) {
       if (legacyWeight && (itemName !== legacyWeight.name || (Array.isArray(recipe) && recipe.some(r => r.rawMaterialId && Number(r.quantity) > 0)))) throw new Error('لا يمكن تغيير اسم الصنف أو إضافة وصفة لأنه مرتبط بخامة وزن في المخزون.');
       const previousRecipe = await tx.recipe.findMany({ where: { itemId: id }, include: { rawMaterial: true } });
       const stockRecipe = previousRecipe.find(r => r.rawMaterial.name.endsWith(itemStockMarker(id)));
-      const otherIngredients = Array.isArray(recipe) ? recipe.filter(r => r.rawMaterialId && Number(r.quantity) > 0) : previousRecipe.filter(r => r.id !== stockRecipe?.id);
-      if ((stockInput || stockRecipe) && otherIngredients.length) throw new Error('تتبع رصيد الصنف لا يجتمع مع وصفة خامات؛ استخدم أحدهما.');
       if (stockInput && stockRecipe) {
         if (stockInput.unit !== stockRecipe.rawMaterial.deductUnit) throw new Error('لا يمكن تغيير وحدة رصيد موجود تلقائياً.');
         if (stockInput.expected === undefined) throw new Error('يجب تحديث البيانات قبل تعديل الرصيد.');

@@ -37,7 +37,8 @@ export async function GET() {
     const calculatedItems = items.map((item) => {
       // Calculate true cost from recipe ingredients if any
       let totalRecipeCost = 0;
-      const ingredientsBreakdown = item.recipe.map((r) => {
+      const hasIngredients = item.recipe.some(r => !r.rawMaterial.name.endsWith(itemStockMarker(item.id)));
+      const ingredientsBreakdown = item.recipe.filter(r => !hasIngredients || !r.rawMaterial.name.endsWith(itemStockMarker(item.id))).map((r) => {
         const costPerDeductUnit =
           r.rawMaterial.conversionFactor > 0
             ? (r.rawMaterial.costPerPurchaseUnit || 0) / r.rawMaterial.conversionFactor

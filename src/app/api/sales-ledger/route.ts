@@ -57,6 +57,7 @@ export async function GET(request: Request) {
           recipe?: Array<{
             quantity: number;
             rawMaterial: {
+              name: string;
               costPerPurchaseUnit: number;
               conversionFactor: number;
             };
@@ -68,7 +69,9 @@ export async function GET(request: Request) {
       for (const oi of order.items) {
         let itemUnitCost = 0;
         if (oi.item?.recipe && oi.item.recipe.length > 0) {
+          const hasIngredients = oi.item.recipe.some(r => !/\[product-stock:[^\]]+\]$/.test(r.rawMaterial.name));
           for (const r of oi.item.recipe) {
+            if (hasIngredients && /\[product-stock:[^\]]+\]$/.test(r.rawMaterial.name)) continue;
             const costPerDeduct =
               r.rawMaterial.conversionFactor > 0
                 ? (r.rawMaterial.costPerPurchaseUnit || 0) / r.rawMaterial.conversionFactor
@@ -116,6 +119,7 @@ export async function GET(request: Request) {
             },
             table: { select: { id: true, name: true } },
             customer: { select: { id: true, name: true, phone: true, type: true } },
+            returns: { include: { items: { include: { item: { select: { name: true } } } } } },
             items: {
               include: {
                 item: {
@@ -128,7 +132,7 @@ export async function GET(request: Request) {
                       include: {
                         rawMaterial: {
                           select: {
-                            costPerPurchaseUnit: true,
+                            name: true, costPerPurchaseUnit: true,
                             conversionFactor: true,
                           },
                         },
@@ -250,7 +254,7 @@ export async function GET(request: Request) {
                       quantity: true,
                       rawMaterial: {
                         select: {
-                          costPerPurchaseUnit: true,
+                          name: true, costPerPurchaseUnit: true,
                           conversionFactor: true,
                         },
                       },

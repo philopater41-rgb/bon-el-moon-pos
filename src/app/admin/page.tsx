@@ -35,13 +35,15 @@ interface OrderView {
   id: string; shiftId: string; receiptNumber: string | null; createdAt: string;
   customerName: string | null; orderType: string; paymentMethod: string;
   subtotal: number; discount: number; discountReason: string | null; tax: number; total: number;
+  returnedAmount?: number; returnStatus?: string;
+  returns?: Array<{ id: string; refundAmount: number; createdAt: string; items: Array<{ id: string; quantity: number; item: { name: string } }> }>;
   shift: { cashierName: string | null; user: { name: string } } | null;
   customer: { name: string; phone?: string | null } | null; table: { name: string } | null;
   items: Array<{ id: string; qty: number; unitPrice: number; totalPrice: number; item: { name: string } | null;
     modifiers: Array<{ modifier: { name: string } | null }> }>;
 }
 interface ReturnView { id: string; orderId: string; receiptNumber: string | null; cashierName: string | null;
-  createdAt: string; refundAmount: number; reason: string; restockItems: boolean; order: OrderView | null }
+  createdAt: string; refundAmount: number; reason: string; restockItems: boolean; order: OrderView | null; items: Array<{ id: string; quantity: number; item: { name: string } }> }
 interface LedgerSummary {
   ordersCount: number; totalSales: number; totalDiscounts: number; totalNet: number;
   returnsAmount: number; returnsCount: number; cogs: number; netProfit: number; avgTicket: number;
@@ -188,11 +190,14 @@ export default function AdminPage() {
 
   // 3. Customers & Discounts State
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [customerHistory, setCustomerHistory] = useState<{ name: string; orders: OrderView[] } | null>(null);
   const [discountReasons, setDiscountReasons] = useState<DiscountReason[]>([]);
   const [showAddCustModal, setShowAddCustModal] = useState(false);
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustType, setNewCustType] = useState('INDIVIDUAL');
+  const [customCustType, setCustomCustType] = useState('');
   const [newCustDiscount, setNewCustDiscount] = useState('0');
   const newCustNotes = '';
   const [newReasonText, setNewReasonText] = useState('');
@@ -204,6 +209,7 @@ export default function AdminPage() {
   // 5. Product Costs & Profitability State
   const [productCosts, setProductCosts] = useState<ProductCostItem[]>([]);
   const [productCostSearch, setProductCostSearch] = useState('');
+  const [itemSales, setItemSales] = useState<{ name: string; lines: Array<{ id: string; qty: number; unitPrice: number; totalPrice: number; modifiers: Array<{ modifier: { name: string } }>; order: { receiptNumber: string | null; createdAt: string; returnStatus: string; returnedAmount: number; customerName: string | null } }> } | null>(null);
   const [productCostCategory, setProductCostCategory] = useState('');
   const filteredProductCosts = productCosts.filter(item => (!productCostCategory || item.categoryName === productCostCategory) && item.name.toLocaleLowerCase('ar').includes(productCostSearch.trim().toLocaleLowerCase('ar'))).sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'ar') || a.name.localeCompare(b.name, 'ar'));
   const filteredUnitCosts = filteredProductCosts.reduce((sum, item) => sum + item.unitCost, 0);
@@ -317,6 +323,8 @@ export default function AdminPage() {
   const [loadingLedger, setLoadingLedger] = useState(false);
   const [activeLedgerView, setActiveLedgerView] = useState<'daily' | 'monthly'>('daily');
   const [ledgerSearch, setLedgerSearch] = useState('');
+  const [ledgerFromMonth, setLedgerFromMonth] = useState('');
+  const [ledgerToMonth, setLedgerToMonth] = useState('');
   
   // Drilldown for a specific day or month
   const [selectedPeriod, setSelectedPeriod] = useState<{
@@ -650,7 +658,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           name: newCustName.trim(),
           phone: newCustPhone.trim() || null,
-          type: newCustType,
+          type: newCustType === 'OTHER' && customCustType.trim() ? customCustType.trim() : newCustType,
           discountRate: parseFloat(newCustDiscount) || 0,
           notes: newCustNotes.trim() || null,
         }),
@@ -689,6 +697,31 @@ export default function AdminPage() {
     } catch (error) {
       triggerAlert('error', error instanceof Error ? error.message : 'فشل تعديل الخصم');
     }
+  };
+
+  const handleEditCustomerType = async (customer: CustomerSummary) => {
+    const type = window.prompt(`اكتب فئة ${customer.name} الجديدة:`, customer.type);
+    if (type === null || !type.trim()) return;
+    try {
+      const response = await fetch('/api/customers', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: customer.id, type: type.trim() }) });
+      if (!response.ok) throw new Error('تعذر تعديل فئة العميل');
+      await fetchCustomersAndReasons();
+      triggerAlert('success', 'تم تعديل فئة العميل');
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تعديل الفئة'); }
+  };
+
+  const openCustomerHistory = async (customer: CustomerSummary) => {
+    try {
+      const response = await fetch(`/api/customers/history?id=${encodeURIComponent(customer.id)}`);
+      if (!response.ok) throw new Error('تعذر تحميل مسحوبات العميل');
+      const data = await response.json();
+      setCustomerHistory({ name: customer.name, orders: data.orders });
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تحميل مسحوبات العميل'); }
+  };
+
+  const openItemSales = async (id: string, name: string) => {
+    try { const response = await fetch(`/api/items/sales?id=${encodeURIComponent(id)}`); if (!response.ok) throw new Error('تعذر تحميل مبيعات الصنف'); const data = await response.json(); setItemSales({ name, lines: data.lines }); }
+    catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تحميل مبيعات الصنف'); }
   };
 
   // Add Discount Reason Handler
@@ -1602,12 +1635,16 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* Dynamic KPI Overview Cards: Today if daily, This Month if monthly */}
+              {activeLedgerView === 'monthly' && <div className="flex flex-wrap gap-2 items-center text-xs"><label>من شهر <input type="month" value={ledgerFromMonth} onChange={e => setLedgerFromMonth(e.target.value)} className="bg-slate-900 rounded p-2" /></label><label>إلى شهر <input type="month" value={ledgerToMonth} onChange={e => setLedgerToMonth(e.target.value)} className="bg-slate-900 rounded p-2" /></label><button type="button" onClick={() => { setLedgerFromMonth(''); setLedgerToMonth(''); }} className="text-amber-300 underline">الشهر الحالي</button></div>}
+              {/* Dynamic KPI Overview Cards */}
               {(() => {
                 const isDaily = activeLedgerView === 'daily';
+                const selectedMonths = ledgerData.months.filter(m => (!ledgerFromMonth || m.month >= ledgerFromMonth) && (!ledgerToMonth || m.month <= ledgerToMonth));
+                const aggregated: Partial<LedgerSummary> = (ledgerFromMonth || ledgerToMonth) ? selectedMonths.reduce<Partial<LedgerSummary>>((a, m) => ({ totalNet: (a.totalNet || 0) + m.totalNet, cogs: (a.cogs || 0) + m.cogs, netProfit: (a.netProfit || 0) + m.netProfit, totalDiscounts: (a.totalDiscounts || 0) + m.totalDiscounts, returnsAmount: (a.returnsAmount || 0) + m.returnsAmount, returnsCount: (a.returnsCount || 0) + m.returnsCount, ordersCount: (a.ordersCount || 0) + m.ordersCount, activeDaysCount: (a.activeDaysCount || 0) + m.activeDaysCount, payments: { CASH: (a.payments?.CASH || 0) + m.payments.CASH, VISA: (a.payments?.VISA || 0) + m.payments.VISA, INSTAPAY: (a.payments?.INSTAPAY || 0) + m.payments.INSTAPAY, VODAFONE_CASH: (a.payments?.VODAFONE_CASH || 0) + m.payments.VODAFONE_CASH, CASH_OUT: (a.payments?.CASH_OUT || 0) + m.payments.CASH_OUT } }), {}) : {};
+                if (aggregated.ordersCount) aggregated.avgTicket = (aggregated.totalNet || 0) / aggregated.ordersCount;
                 const summary: Partial<LedgerSummary> = isDaily
                   ? (ledgerData.todaySummary || (ledgerData.days && ledgerData.days[0]) || {})
-                  : (ledgerData.monthSummary || (ledgerData.months && ledgerData.months[0]) || {});
+                  : (ledgerFromMonth || ledgerToMonth) ? aggregated : (ledgerData.monthSummary || (ledgerData.months && ledgerData.months[0]) || {});
 
                 const netSales = summary.totalNet || 0;
                 const cogs = summary.cogs || 0;
@@ -1630,7 +1667,7 @@ export default function AdminPage() {
                         <span>
                           {isDaily
                             ? `مؤشرات مبيعات وأرباح اليوم (${summary.dayNameAr || summary.date || 'اليوم'})`
-                            : `مؤشرات مبيعات وأرباح هذا الشهر (${summary.monthNameAr || summary.month || 'الشهر الحالي'})`}
+                            : `مؤشرات مبيعات وأرباح ${ledgerFromMonth || ledgerToMonth ? 'الفترة المحددة' : (summary.monthNameAr || summary.month || 'الشهر الحالي')}`}
                         </span>
                       </span>
                       <span className="text-[11px] text-gray-500">
@@ -1912,7 +1949,7 @@ export default function AdminPage() {
                             <tr
                               key={month.month}
                               className="hover:bg-purple-500/5 transition-colors cursor-pointer group"
-                              onClick={() => openPeriodOrders('month', month.month, month.monthNameAr)}
+                              onClick={() => { setLedgerFromMonth(month.month); setLedgerToMonth(month.month); }}
                             >
                               <td className="p-3.5">
                                 <div className="flex items-center gap-2">
@@ -2167,6 +2204,7 @@ export default function AdminPage() {
               {/* Customers Table */}
               <div className="glass-panel p-5 rounded-2xl border border-white/5 space-y-3">
                 <h4 className="text-xs font-bold text-white">العملاء المسجلون</h4>
+                <input aria-label="بحث العملاء" value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="بحث باسم العميل أو الهاتف" className="w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white" />
                 <div className="overflow-x-auto rounded-xl border border-white/5">
                   <table className="w-full text-right text-xs">
                     <thead className="bg-slate-900/80 text-gray-400 border-b border-white/5">
@@ -2195,7 +2233,7 @@ export default function AdminPage() {
                           </td>
                         </tr>
                       ) : (
-                        customers.map((c) => (
+                        [...customers].filter(c => `${c.name} ${c.phone || ''}`.toLocaleLowerCase('ar').includes(customerSearch.trim().toLocaleLowerCase('ar'))).sort((a,b) => a.name.localeCompare(b.name, 'ar')).map((c) => (
                           <tr key={c.id} className="hover:bg-white/5">
                             <td className="p-3 font-semibold text-white">{c.name}</td>
                             <td className="p-3">
@@ -2205,6 +2243,7 @@ export default function AdminPage() {
                                 {c.type === 'CAFE' && 'كافيه / مطعم'}
                                 {c.type === 'INDIVIDUAL' && 'زبون مميز'}
                                 {c.type === 'OTHER' && 'أخرى'}
+                                {!['COMPANY','HOSPITAL','CAFE','INDIVIDUAL','OTHER'].includes(c.type) && c.type}
                               </span>
                             </td>
                             <td className="p-3 font-mono text-gray-400">{c.phone || '-'}</td>
@@ -2213,6 +2252,8 @@ export default function AdminPage() {
                             <td className="p-3 font-mono text-cyan-400">EGP {c.totalSpent?.toFixed(2) || '0.00'}</td>
                             <td className="p-3 font-mono text-rose-400">EGP {c.totalDiscountReceived?.toFixed(2) || '0.00'}</td>
                             <td className="p-3 text-center">
+                              <button type="button" onClick={() => void openCustomerHistory(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">المسحوبات والمرتجعات</button>
+                              <button type="button" onClick={() => void handleEditCustomerType(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">تعديل الفئة</button>
                               <button type="button" onClick={() => handleEditCustomerDiscount(c)} className="p-1.5 text-amber-400 hover:bg-white/10 rounded-lg" title="تعديل نسبة الخصم" aria-label={`تعديل نسبة خصم ${c.name}`}>تعديل الخصم</button>
                               <button
                                 type="button"
@@ -2297,6 +2338,7 @@ export default function AdminPage() {
                         <th className="p-3">الكاشير</th>
                         <th className="p-3">التاريخ والوقت</th>
                         <th className="p-3">المبلغ المسترد</th>
+                        <th className="p-3">الأصناف المرتجعة</th>
                         <th className="p-3">سبب الإرجاع</th>
                         <th className="p-3">إعادة الخامات</th>
                         <th className="p-3 text-center">الفاتورة الأصلية</th>
@@ -2305,13 +2347,13 @@ export default function AdminPage() {
                     <tbody className="divide-y divide-white/5">
                       {loadingAnalytics ? (
                         <tr>
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             <NeonSpinner label="جاري تحميل سجل فواتير المرتجعات..." />
                           </td>
                         </tr>
                       ) : returnsLog.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="p-8 text-center text-gray-500">
+                          <td colSpan={8} className="p-8 text-center text-gray-500">
                             لا توجد فواتير مرتجعات مسجلة
                           </td>
                         </tr>
@@ -2322,11 +2364,7 @@ export default function AdminPage() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (ret.order) {
-                                    setSelectedOrderReceipt(ret.order);
-                                  } else {
-                                    fetchOrderAndOpenReceipt(ret.orderId);
-                                  }
+                                  fetchOrderAndOpenReceipt(ret.orderId);
                                 }}
                                 className="font-mono font-bold text-cyan-400 hover:text-cyan-300 hover:underline inline-flex items-center gap-1.5 transition-colors"
                                 title="اضغط لعرض تفاصيل الفاتورة الأصلية"
@@ -2338,6 +2376,7 @@ export default function AdminPage() {
                             <td className="p-3 text-cyan-300">{ret.cashierName || 'كاشير'}</td>
                             <td className="p-3 text-gray-400 font-mono text-[11px]">{new Date(ret.createdAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}</td>
                             <td className="p-3 font-mono font-bold text-rose-400">EGP {ret.refundAmount.toFixed(2)}</td>
+                            <td className="p-3 text-rose-300">{ret.items?.map(item => `${item.item.name} × ${item.quantity}`).join('، ') || 'غير مسجلة'}</td>
                             <td className="p-3 text-amber-300 font-medium">{ret.reason}</td>
                             <td className="p-3">
                               <span className={`px-2 py-0.5 rounded text-[10px] ${ret.restockItems ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-500/10 text-gray-400'}`}>
@@ -2348,11 +2387,7 @@ export default function AdminPage() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (ret.order) {
-                                    setSelectedOrderReceipt(ret.order);
-                                  } else {
-                                    fetchOrderAndOpenReceipt(ret.orderId);
-                                  }
+                                  fetchOrderAndOpenReceipt(ret.orderId);
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold inline-flex items-center gap-1 transition-all shadow-sm"
                                 title="عرض تفاصيل الفاتورة والإيصال"
@@ -2453,7 +2488,7 @@ export default function AdminPage() {
                       ) : (
                         filteredProductCosts.map((item) => (
                           <tr key={item.id} className="hover:bg-white/5">
-                            <td className="p-3 font-semibold text-white">{item.name}</td>
+                            <td className="p-3 font-semibold text-white"><button type="button" onClick={() => void openItemSales(item.id, item.name)} className="text-cyan-300 underline">{item.name}</button></td>
                             <td className="p-3 text-gray-400">{item.categoryName}</td>
                             <td className="p-3 font-mono text-cyan-400">EGP {item.price.toFixed(2)}</td>
                             <td className="p-3 font-mono text-amber-400">EGP {item.unitCost.toFixed(2)}</td>
@@ -2745,7 +2780,7 @@ export default function AdminPage() {
                         <tbody className="divide-y divide-white/5">
                           {detailedReport.itemsSummary.map((it) => (
                             <tr key={it.id} className="hover:bg-white/5">
-                              <td className="p-3 font-semibold text-white">{it.name}</td>
+                              <td className="p-3 font-semibold text-white"><button type="button" className="text-cyan-300 underline" onClick={() => void openItemSales(it.id, it.name)}>{it.name}</button></td>
                               <td className="p-3 text-gray-400">{it.categoryName}</td>
                               <td className="p-3 font-bold text-white">{it.qtySold}</td>
                               <td className="p-3 font-mono text-cyan-400">EGP {it.grossRevenue.toFixed(2)}</td>
@@ -2946,6 +2981,7 @@ export default function AdminPage() {
                 <label className="block text-xs text-gray-300 mb-1">رقم الهاتف</label>
                 <input type="text" value={newSuppPhone} onChange={(e) => setNewSuppPhone(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right" placeholder="01xxxxxxxxx" />
               </div>
+              {newCustType === 'OTHER' && <input aria-label="فئة عميل جديدة" value={customCustType} onChange={e => setCustomCustType(e.target.value)} placeholder="اسم الفئة الجديدة" className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" />}
               <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs mt-2">
                 حفظ المورد
               </button>
@@ -3161,7 +3197,7 @@ export default function AdminPage() {
                     type="text"
                     value={newMatPurchaseUnit}
                     onChange={(e) => setNewMatPurchaseUnit(e.target.value)}
-                    placeholder="مثال: kg أو liter أو box"
+                    placeholder="مثال: unit للقطعة، kg للكجم، box للعلبة"
                     className="w-full bg-slate-900 border border-white/10 rounded-lg p-2 text-xs text-white text-right"
                   />
                 </div>
@@ -3191,6 +3227,7 @@ export default function AdminPage() {
                 </div>
                 <div className="col-span-3 text-[10px] text-gray-400 pt-1">
                   💡 تلميح: 1 {newMatPurchaseUnit || 'وحدة شراء'} = {newMatConversion || '1000'} {newMatDeductUnit || 'وحدة خصم'}
+                  <span className="block">للأكياس أو الأكواب بالعدد: اكتب unit في الوحدتين ومعامل التحويل 1، ثم أدخل العدد في الرصيد.</span>
                 </div>
               </div>
 
@@ -3429,7 +3466,7 @@ export default function AdminPage() {
 
                 <div className="rounded-xl border border-amber-500/30 bg-slate-900/60 p-3 space-y-2">
                   <p className="text-sm font-bold text-amber-300">رصيد الصنف (اختياري)</p>
-                  <p className="text-xs text-gray-300">اترك الكمية فارغة لو الرصيد غير معروف. عند تسجيله، بيع كل وحدة يخصم 1 من نفس الوحدة. لا تستخدمه مع وصفة خامات. لو الصنف له خامة مسجلة بالفعل، اربطها بالوصفة بدلاً من تكرار الرصيد.</p>
+                  <p className="text-xs text-gray-300">اترك الكمية فارغة لو رصيد المنتج غير معروف. عند تسجيل الرصيد وإضافة وصفة، البيع يخصم من رصيد المنتج وخامات الوصفة معًا.</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="text-xs text-gray-300">الكمية المتاحة<input aria-label="الكمية المتاحة" type="number" min="0" step={newStockUnit === 'unit' ? '1' : 'any'} value={newStockQty} onChange={e => setNewStockQty(e.target.value)} placeholder="غير مسجل" className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label>
                     <label className="text-xs text-gray-300">الوحدة<select aria-label="وحدة المخزون" value={newStockUnit} onChange={e => setNewStockUnit(e.target.value as 'unit' | 'kg' | 'g')} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white"><option value="unit">قطعة</option><option value="kg">كيلوجرام</option><option value="g">جرام</option></select></label>
@@ -3768,7 +3805,7 @@ export default function AdminPage() {
 
                 <div className="rounded-xl border border-amber-500/30 bg-slate-900/60 p-3 space-y-2">
                   <p className="text-sm font-bold text-amber-300">رصيد الصنف (اختياري)</p>
-                  <p className="text-xs text-gray-300">{selectedItemToEdit?.stock?.legacy ? "الرصيد مرتبط بخامة موجودة؛ عدّله من شاشة المخزون. الاسم ثابت للحفاظ على الربط." : "اترك الكمية فارغة لو الرصيد غير معروف. بيع كل وحدة يخصم 1 من نفس الوحدة. لا تستخدمه مع وصفة خامات."}</p>
+                  <p className="text-xs text-gray-300">{selectedItemToEdit?.stock?.legacy ? "الرصيد مرتبط بخامة موجودة؛ عدّله من شاشة المخزون. الاسم ثابت للحفاظ على الربط." : "اترك الكمية فارغة لو الرصيد غير معروف. لو أضفت وصفة، البيع يخصم من رصيد المنتج وخامات الوصفة معًا."}</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="text-xs text-gray-300">الكمية المتاحة<input aria-label="الكمية المتاحة" type="number" min="0" disabled={Boolean(selectedItemToEdit?.stock?.legacy)} step={editStockUnit === 'unit' ? '1' : 'any'} value={editStockQty} onChange={e => setEditStockQty(e.target.value)} placeholder="غير مسجل" className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label>
                     <label className="text-xs text-gray-300">الوحدة<select aria-label="وحدة المخزون" value={editStockUnit} onChange={e => setEditStockUnit(e.target.value as 'unit' | 'kg' | 'g')} disabled={Boolean(selectedItemToEdit?.stock)} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white"><option value="unit">قطعة</option><option value="kg">كيلوجرام</option><option value="g">جرام</option></select></label>
@@ -4137,6 +4174,10 @@ export default function AdminPage() {
         </div>
       )}
 
+      {itemSales && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setItemSales(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مبيعات {itemSales.name} من الأحدث للأقدم</h3><button onClick={() => setItemSales(null)}>إغلاق</button></div>{itemSales.lines.length === 0 && <p>لا توجد مبيعات مسجلة.</p>}{itemSales.lines.map(line => <div key={line.id} className="rounded-lg border border-white/10 p-3 text-xs">{new Date(line.order.createdAt).toLocaleString('ar-EG')} — {line.order.receiptNumber || 'فاتورة'} — {line.order.customerName || 'عميل غير مسجل'} — الكمية {line.qty} — سعر الوحدة {line.unitPrice.toFixed(2)} ج — قيمة السطر {line.totalPrice.toFixed(2)} ج {line.modifiers.length ? `— إضافات: ${line.modifiers.map(mod => mod.modifier.name).join('، ')}` : ''} {line.order.returnStatus !== 'NONE' ? '— الفاتورة بها مرتجع' : ''}</div>)}</div></div>}
+
+      {customerHistory && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setCustomerHistory(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مسحوبات ومرتجعات {customerHistory.name}</h3><button onClick={() => setCustomerHistory(null)}>إغلاق</button></div>{customerHistory.orders.length === 0 && <p>لا توجد فواتير لهذا العميل.</p>}{customerHistory.orders.map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs space-y-2"><p>{order.receiptNumber} — {new Date(order.createdAt).toLocaleString('ar-EG')} — الفاتورة {order.total.toFixed(2)} ج — المرتجع {(order.returnedAmount || 0).toFixed(2)} ج</p>{order.items.map(line => <p key={line.id}>{line.item?.name || 'صنف'} × {line.qty} — {line.totalPrice.toFixed(2)} ج</p>)}{order.returns?.map(ret => <p key={ret.id} className="text-rose-300">مرتجع {new Date(ret.createdAt).toLocaleString('ar-EG')}: {ret.items.map(item => `${item.item.name} × ${item.quantity}`).join('، ')} — {ret.refundAmount.toFixed(2)} ج</p>)}</div>)}</div></div>}
+
       {/* MODALS: Add Customer */}
       {showAddCustModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 backdrop-blur-sm" onClick={() => setShowAddCustModal(false)}>
@@ -4160,6 +4201,7 @@ export default function AdminPage() {
                     <option value="COMPANY">شركة / مؤسسة</option>
                     <option value="HOSPITAL">مستشفى / أطباء</option>
                     <option value="CAFE">كافيه / مطعم</option>
+                    {[...new Set(customers.map(c => c.type))].filter(type => !['INDIVIDUAL','COMPANY','HOSPITAL','CAFE','OTHER'].includes(type)).sort((a,b) => a.localeCompare(b,'ar')).map(type => <option key={type} value={type}>{type}</option>)}
                     <option value="OTHER">أخرى</option>
                   </select>
                 </div>
@@ -4618,9 +4660,10 @@ export default function AdminPage() {
                 </div>
               )}
               <div className="flex justify-between text-base font-black text-gray-900 border-t border-gray-300 pt-2">
-                <span>الإجمالي النهائي:</span>
+                <span>الإجمالي الأصلي:</span>
                 <span className="font-mono text-emerald-600">EGP {Number(selectedOrderReceipt.total).toFixed(2)}</span>
               </div>
+              {(selectedOrderReceipt.returnedAmount || 0) > 0 && <><div className="text-rose-600 font-bold">مرتجع: {selectedOrderReceipt.returns?.flatMap(ret => ret.items).map(item => `${item.item.name} × ${item.quantity}`).join('، ') || 'راجع سجل المرتجعات'}</div><div className="flex justify-between text-rose-600"><span>المبلغ المرتجع:</span><span>EGP {(selectedOrderReceipt.returnedAmount || 0).toFixed(2)}</span></div><div className="flex justify-between font-bold"><span>الصافي بعد المرتجع:</span><span>EGP {(selectedOrderReceipt.total - (selectedOrderReceipt.returnedAmount || 0)).toFixed(2)}</span></div></>}
             </div>
 
             {/* Print & Close Buttons */}

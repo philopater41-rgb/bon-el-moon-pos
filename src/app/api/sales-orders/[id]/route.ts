@@ -13,6 +13,7 @@ export async function GET(
         shift: { select: { id: true, cashierName: true, openedAt: true, user: { select: { name: true } } } },
         table: { select: { name: true } },
         customer: { select: { name: true, phone: true } },
+        returns: { include: { items: { include: { item: { select: { name: true } } } } } },
         items: {
           include: {
             item: { select: { id: true, name: true, price: true } },
