@@ -58,6 +58,7 @@ interface ReturnableOrder {
   shiftId: string;
   items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
   returns: Array<{ items: Array<{ id: string; itemId: string; quantity: number }> }>;
+  creditPayments: Array<{ amountCents: number }>;
 }
 
 // Native browser UUID
@@ -171,6 +172,7 @@ export default function POSPage() {
   const [replacementItemId, setReplacementItemId] = useState('');
   const [returnReason, setReturnReason] = useState('طلب العميل');
   const [returnRestock, setReturnRestock] = useState(true);
+  const [creditReturnMethod, setCreditReturnMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH'>('CASH');
   const [submittingReturn, setSubmittingReturn] = useState(false);
 
   // Existing shift from server
@@ -789,6 +791,10 @@ export default function POSPage() {
       triggerAlert('error', 'الكاش آوت عملية منفصلة: أفرغ السلة واكتب مبلغ السحب والعمولة بشكل صحيح');
       return;
     }
+    if (!uncertainOrder && paymentMethod === 'DEFERRED' && (!selectedCustomerId || !isOnline)) {
+      triggerAlert('error', 'البيع الآجل يتطلب عميلًا مسجلًا والاتصال بالخادم.');
+      return;
+    }
 
     if (!activeShift) {
       triggerAlert('error', 'مفيش شفت مفتوح حالياً. لازم تفتح الشفت الأول.');
@@ -975,7 +981,7 @@ export default function POSPage() {
           receiptNumber: selectedReturnOrder.receiptNumber,
           shiftId: activeShift.id,
           refundAmount: refund,
-          paymentMethod: selectedReturnOrder.paymentMethod === 'CASH_OUT' ? 'VISA' : (selectedReturnOrder.paymentMethod || 'CASH'),
+          paymentMethod: selectedReturnOrder.paymentMethod === 'DEFERRED' ? creditReturnMethod : selectedReturnOrder.paymentMethod === 'CASH_OUT' ? 'VISA' : (selectedReturnOrder.paymentMethod || 'CASH'),
           reason: returnReason.trim(),
           cashierName: activeShift.cashierName || user?.name,
           restockItems: returnRestock,
@@ -992,10 +998,12 @@ export default function POSPage() {
       if (!res.ok) throw new Error(data.error || 'فشلت عملية الإرجاع');
 
       const updatedShift = { ...activeShift };
-      if (selectedReturnOrder.paymentMethod === 'CASH') updatedShift.expectedCash -= refund;
-      else if (selectedReturnOrder.paymentMethod === 'VISA') updatedShift.expectedVisa -= refund;
-      else if (selectedReturnOrder.paymentMethod === 'INSTAPAY') updatedShift.expectedInstaPay -= refund;
-      else if (selectedReturnOrder.paymentMethod === 'VODAFONE_CASH') updatedShift.expectedVodafoneCash = (updatedShift.expectedVodafoneCash || 0) - refund;
+      const paidRefund = selectedReturnOrder.paymentMethod === 'DEFERRED' ? (data.returnRecord.cashRefundCents || 0) / 100 : refund;
+      const refundMethod = selectedReturnOrder.paymentMethod === 'DEFERRED' ? creditReturnMethod : selectedReturnOrder.paymentMethod;
+      if (refundMethod === 'CASH') updatedShift.expectedCash -= paidRefund;
+      else if (refundMethod === 'VISA') updatedShift.expectedVisa -= paidRefund;
+      else if (refundMethod === 'INSTAPAY') updatedShift.expectedInstaPay -= paidRefund;
+      else if (refundMethod === 'VODAFONE_CASH') updatedShift.expectedVodafoneCash = (updatedShift.expectedVodafoneCash || 0) - paidRefund;
       setActiveShift(updatedShift);
 
       triggerAlert('success', `تم إرجاع الفاتورة ${selectedReturnOrder.receiptNumber} بنجاح!`);
@@ -1021,7 +1029,9 @@ export default function POSPage() {
     const newLine = replacement.price * line.qty * line.totalPrice / originalGross;
     const newTotal = Math.round((lineSum - line.totalPrice + newLine) * selectedReturnOrder.total / lineSum * 100) / 100;
     const delta = Math.round((newTotal - selectedReturnOrder.total) * 100) / 100;
-    const settlement = delta > 0 ? `تحصيل ${delta.toFixed(2)} جنيه من العميل` : delta < 0 ? `إرجاع ${Math.abs(delta).toFixed(2)} جنيه للعميل` : 'لا يوجد فرق سعر';
+    const settlement = selectedReturnOrder.paymentMethod === 'DEFERRED'
+      ? delta > 0 ? `زيادة الدين ${delta.toFixed(2)} جنيه` : delta < 0 ? `تخفيض الدين ${Math.abs(delta).toFixed(2)} جنيه` : 'لا يوجد فرق سعر'
+      : delta > 0 ? `تحصيل ${delta.toFixed(2)} جنيه من العميل` : delta < 0 ? `إرجاع ${Math.abs(delta).toFixed(2)} جنيه للعميل` : 'لا يوجد فرق سعر';
     if (!window.confirm(`استبدال كل كمية ${line.item.name} بالصنف ${replacement.name}؟\n${settlement}\nسيتم إلغاء إضافات السطر الأصلي وتحديث المخزون.`)) return;
     setSubmittingReturn(true);
     try {
@@ -1182,6 +1192,7 @@ export default function POSPage() {
       case 'INSTAPAY': return 'إنستا باي (InstaPay)';
       case 'VODAFONE_CASH': return 'فودافون كاش (Vodafone)';
       case 'CASH_OUT': return 'سحب كاش بالفيزا';
+      case 'DEFERRED': return 'آجل على حساب العميل';
       case 'CASH':
       default: return 'نقدي (كاش)';
     }
@@ -1766,6 +1777,7 @@ export default function POSPage() {
                   طريقة الدفع (المحددة تظهر بالفاتورة)
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
+                  <button type="button" onClick={() => setPaymentMethod('DEFERRED')} className={`rounded-lg border p-2 text-xs ${paymentMethod === 'DEFERRED' ? 'bg-amber-500/20 border-amber-500 text-amber-200' : 'bg-slate-900 border-white/5 text-gray-400'}`}>آجل على العميل</button>
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('CASH')}
@@ -2026,6 +2038,9 @@ export default function POSPage() {
                     <input type="checkbox" id="restock" checked={returnRestock} onChange={(e) => setReturnRestock(e.target.checked)} className="rounded" />
                     <label htmlFor="restock" className="text-xs text-gray-300">إعادة الخامات والمكونات للمخزن</label>
                   </div>
+                  {selectedReturnOrder.paymentMethod === 'DEFERRED' && <label className="block text-xs text-amber-300">لو قيمة المرتجع أكبر من الدين المتبقي، رد الفرق بطريقة:
+                    <select value={creditReturnMethod} onChange={e => setCreditReturnMethod(e.target.value as typeof creditReturnMethod)} className="w-full bg-slate-900 rounded p-2 text-white"><option value="CASH">كاش</option><option value="VISA">فيزا</option><option value="INSTAPAY">إنستا باي</option><option value="VODAFONE_CASH">فودافون كاش</option></select>
+                  </label>}
 
                   <p className="text-xs text-amber-300">{(() => {
                     let gross = 0;
@@ -2040,7 +2055,14 @@ export default function POSPage() {
                     const remaining = selectedReturnOrder.total - (selectedReturnOrder.returnedAmount || 0);
                     const lineTotal = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
                     const amount = allReturned ? remaining : Math.min(remaining, Math.round(gross / lineTotal * selectedReturnOrder.total * 100) / 100);
-                    return `قيمة المرتجع بعد الخصم: EGP ${Number.isFinite(amount) ? Math.max(0, amount).toFixed(2) : '0.00'}`;
+                    const safeAmount = Number.isFinite(amount) ? Math.max(0, amount) : 0;
+                    if (selectedReturnOrder.paymentMethod === 'DEFERRED') {
+                      const paid = selectedReturnOrder.creditPayments.reduce((sum, payment) => sum + payment.amountCents, 0) / 100;
+                      const debt = Math.max(0, remaining - paid);
+                      const cashRefund = Math.max(0, safeAmount - debt);
+                      return `قيمة المرتجع ${safeAmount.toFixed(2)} ج — تخفيض الدين ${Math.min(safeAmount, debt).toFixed(2)} ج — رد للعميل ${cashRefund.toFixed(2)} ج`;
+                    }
+                    return `قيمة المرتجع بعد الخصم: EGP ${safeAmount.toFixed(2)}`;
                   })()}</p>
 
                   <div className="grid grid-cols-2 gap-3 pt-2">

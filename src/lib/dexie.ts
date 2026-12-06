@@ -83,7 +83,7 @@ export interface LocalCart {
   updatedAt: number;
 }
 
-export type PaymentMethodType = 'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH' | 'CASH_OUT';
+export type PaymentMethodType = 'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH' | 'CASH_OUT' | 'DEFERRED';
 
 export interface LocalSalesOrder {
   id: string;

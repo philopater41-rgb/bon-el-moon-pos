@@ -27,6 +27,7 @@ export async function GET() {
       restockLogs,
       attendanceRecords,
       cashTransactions,
+      creditPayments,
     ] = await Promise.all([
       prisma.user.findMany(),
       prisma.category.findMany(),
@@ -48,6 +49,7 @@ export async function GET() {
       prisma.restockLog.findMany(),
       prisma.attendanceRecord.findMany(),
       prisma.cashTransaction.findMany(),
+      prisma.creditPayment.findMany(),
     ]);
 
     const backupData = {
@@ -75,6 +77,7 @@ export async function GET() {
         restockLogs,
         attendanceRecords,
         cashTransactions,
+        creditPayments,
       },
     };
 

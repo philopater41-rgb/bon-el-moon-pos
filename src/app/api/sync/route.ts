@@ -50,7 +50,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid orders array' }, { status: 400 });
     }
 
-    const validPaymentMethods = ['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH', 'CASH_OUT'];
+    const validPaymentMethods = ['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH', 'CASH_OUT', 'DEFERRED'];
 
     const syncedIds: string[] = [];
     const errors: { orderId: string; message: string }[] = [];
@@ -58,6 +58,10 @@ export async function POST(request: Request) {
     for (const order of orders) {
       try {
         if (!validPaymentMethods.includes(order.paymentMethod)) throw new Error('طريقة الدفع غير صالحة');
+        if (order.paymentMethod === 'DEFERRED') {
+          if (!order.customerId) throw new Error('البيع الآجل يتطلب عميلًا مسجلًا');
+          try { await prisma.creditPayment.findFirst({ select: { id: true } }); } catch { throw new Error('الآجل غير متاح؛ يلزم تجهيز قاعدة البيانات'); }
+        }
         const paymentMethod = order.paymentMethod;
         if (!Array.isArray(order.items) || (order.items.length === 0 && order.paymentMethod !== 'CASH_OUT')) throw new Error('الطلب لا يحتوي على أصناف');
 

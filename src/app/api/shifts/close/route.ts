@@ -17,6 +17,7 @@ export async function POST(request: Request) {
         },
         transactions: true,
         returns: true,
+        creditPayments: true,
       },
     });
 
@@ -59,6 +60,13 @@ export async function POST(request: Request) {
       else if (refund.paymentMethod === 'VISA') salesVisa -= refund.refundAmount;
       else if (refund.paymentMethod === 'INSTAPAY') salesInstaPay -= refund.refundAmount;
       else if (refund.paymentMethod === 'VODAFONE_CASH') salesVodafoneCash -= refund.refundAmount;
+    }
+    for (const payment of shift.creditPayments) {
+      const amount = payment.amountCents / 100;
+      if (payment.paymentMethod === 'CASH') salesCash += amount;
+      else if (payment.paymentMethod === 'VISA') salesVisa += amount;
+      else if (payment.paymentMethod === 'INSTAPAY') salesInstaPay += amount;
+      else if (payment.paymentMethod === 'VODAFONE_CASH') salesVodafoneCash += amount;
     }
 
     // 2. Calculate cash transactions impact (ignoring return payouts to prevent double-deduction)

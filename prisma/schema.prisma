@@ -142,6 +142,7 @@ model Shift {
   orders               SalesOrder[]
   transactions         CashTransaction[]
   returns              OrderReturn[]
+  creditPayments       CreditPayment[]
 }
 
 model SavedCashierName {
@@ -256,6 +257,23 @@ model SalesOrder {
   createdAt      DateTime @default(now())
   items          SalesOrderItem[]
   returns        OrderReturn[]
+  creditPayments CreditPayment[]
+}
+
+// Signed amounts in piastres: positive payments and negative cash refunds.
+model CreditPayment {
+  id            String     @id @default(uuid())
+  orderId       String
+  order         SalesOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  shiftId       String
+  shift         Shift      @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  amountCents   Int
+  paymentMethod String
+  kind          String
+  createdAt     DateTime   @default(now())
+
+  @@index([orderId, createdAt])
+  @@index([shiftId, createdAt])
 }
 
 model SalesOrderItem {

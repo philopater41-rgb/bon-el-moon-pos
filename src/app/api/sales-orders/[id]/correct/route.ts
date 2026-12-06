@@ -12,7 +12,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (![lineId, oldItemId, replacementId, shiftId].every(value => typeof value === 'string' && value) || !Number.isFinite(expectedTotal) || !Number.isFinite(expectedReplacementPrice)) throw new Error('بيانات تصحيح الفاتورة غير مكتملة');
     if (oldItemId === replacementId) throw new Error('اختر صنفاً مختلفاً');
     const result = await prisma.$transaction(async tx => {
-      const order = await tx.salesOrder.findUnique({ where: { id }, include: { shift: true, returns: true, items: { include: { modifiers: true } } } });
+      let order = await tx.salesOrder.findUnique({ where: { id }, include: { shift: true, returns: true, items: { include: { modifiers: true } } } });
+      if (order?.paymentMethod === 'DEFERRED') {
+        await tx.salesOrder.updateMany({ where: { id, paymentMethod: 'DEFERRED' }, data: { paymentMethod: 'DEFERRED' } });
+        order = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { shift: true, returns: true, items: { include: { modifiers: true } } } });
+      }
       if (!order || order.status !== 'COMPLETED' || order.paymentMethod === 'CASH_OUT') throw new Error('لا يمكن تعديل هذه الفاتورة');
       if (order.shiftId !== shiftId || order.shift.closedAt) throw new Error('يمكن التصحيح فقط في وردية الفاتورة المفتوحة');
       if (order.returns.length || order.returnedAmount) throw new Error('لا يمكن تعديل فاتورة عليها مرتجعات');
@@ -40,6 +44,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if (previousLineSum <= 0 || order.total < 0 || order.total > previousLineSum + 0.01) throw new Error('لا يمكن تحديد خصم الفاتورة الأصلي');
       const subtotal = Math.round((order.subtotal - originalGross + replacement.price * line.qty) * 100) / 100;
       const total = Math.round((previousLineSum - line.totalPrice + lineNet) * order.total / previousLineSum * 100) / 100;
+      if (order.paymentMethod === 'DEFERRED') {
+        const payments = await tx.creditPayment.findMany({ where: { orderId: id }, select: { amountCents: true } });
+        if (payments.reduce((sum, payment) => sum + payment.amountCents, 0) > Math.round(total * 100)) throw new Error('التصحيح سيجعل المدفوع أكبر من الإجمالي؛ سجّل مرتجعًا للفرق أولًا');
+      }
       const discount = Math.round((subtotal - total) * 100) / 100;
       if (subtotal < 0 || total < 0 || discount < -0.001) throw new Error('قيمة الفاتورة بعد التصحيح غير صالحة');
       const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacement.price, totalPrice: lineNet, comment: null } });

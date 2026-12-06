@@ -81,11 +81,15 @@ export async function POST(request: Request) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      const order = await tx.salesOrder.findUnique({
+      let order = await tx.salesOrder.findUnique({
         where: { id: orderId },
         include: { items: { include: { modifiers: true } }, returns: { include: { items: true } } },
       });
       if (!order) throw new Error('الطلب غير موجود');
+      if (order.paymentMethod === 'DEFERRED') {
+        await tx.salesOrder.updateMany({ where: { id: orderId, paymentMethod: 'DEFERRED' }, data: { paymentMethod: 'DEFERRED' } });
+        order = await tx.salesOrder.findUniqueOrThrow({ where: { id: orderId }, include: { items: { include: { modifiers: true } }, returns: { include: { items: true } } } });
+      }
       if (!['COMPLETED', 'REFUNDED'].includes(order.status)) throw new Error('لا يمكن إرجاع هذا الطلب');
       if (order.paymentMethod === 'CASH_OUT') throw new Error('لا يمكن إرجاع عملية كاش آوت تلقائياً؛ يلزم تسويتها يدوياً');
       const newReturnedAmount = (order.returnedAmount || 0) + totalRefundVal;
@@ -130,11 +134,19 @@ export async function POST(request: Request) {
       const orderReturn = await tx.orderReturn.create({
         data: {
           orderId, receiptNumber: order.receiptNumber, shiftId: returnShiftId,
-          refundAmount: totalRefundVal, paymentMethod, reason: reason.trim(), cashierName: cashierName || null,
+          refundAmount: totalRefundVal, paymentMethod: order.paymentMethod === 'DEFERRED' ? 'DEFERRED' : paymentMethod, reason: reason.trim(), cashierName: cashierName || null,
           restockItems: Boolean(restockItems),
           items: { create: [...requested].map(([lineId, quantity]) => { const line = order.items.find(item => item.id === lineId)!; return { id: `line1:${lineId}:${randomUUID()}`, itemId: line.itemId, quantity, refundPrice: Math.round(line.totalPrice * quantity / line.qty / lineTotal * order.total * 100) / 100 }; }) },
         }, include: { items: true },
       });
+      let cashRefundCents = 0;
+      if (order.paymentMethod === 'DEFERRED') {
+        const payments = await tx.creditPayment.findMany({ where: { orderId }, select: { amountCents: true } });
+        const paid = payments.reduce((sum, payment) => sum + payment.amountCents, 0);
+        const remainingPrice = Math.round((order.total - newReturnedAmount) * 100);
+        cashRefundCents = Math.max(0, paid - remainingPrice);
+        if (cashRefundCents) await tx.creditPayment.create({ data: { orderId, shiftId: returnShiftId, amountCents: -cashRefundCents, paymentMethod, kind: 'RETURN_REFUND' } });
+      }
       if (restockItems) {
         for (const [lineId, qty] of requested) {
           const line = order.items.find(item => item.id === lineId)!;
@@ -149,7 +161,7 @@ export async function POST(request: Request) {
           }
         }
       }
-      return orderReturn;
+      return { ...orderReturn, cashRefundCents };
     });
     return NextResponse.json({ success: true, returnRecord: result });
   } catch (caught: unknown) {

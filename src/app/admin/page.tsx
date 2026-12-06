@@ -191,7 +191,7 @@ export default function AdminPage() {
   // 3. Customers & Discounts State
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
-  const [customerHistory, setCustomerHistory] = useState<{ name: string; orders: OrderView[] } | null>(null);
+  const [customerHistory, setCustomerHistory] = useState<{ id: string; name: string; orders: OrderView[]; creditOrders: Array<{ id: string; receiptNumber: string | null; total: number; outstandingCents: number; creditPayments: Array<{ id: string; amountCents: number; kind: string; paymentMethod: string; createdAt: string }> }> } | null>(null);
   const [discountReasons, setDiscountReasons] = useState<DiscountReason[]>([]);
   const [showAddCustModal, setShowAddCustModal] = useState(false);
   const [newCustName, setNewCustName] = useState('');
@@ -712,11 +712,48 @@ export default function AdminPage() {
 
   const openCustomerHistory = async (customer: CustomerSummary) => {
     try {
-      const response = await fetch(`/api/customers/history?id=${encodeURIComponent(customer.id)}`);
-      if (!response.ok) throw new Error('تعذر تحميل مسحوبات العميل');
-      const data = await response.json();
-      setCustomerHistory({ name: customer.name, orders: data.orders });
+      const [response, creditResponse] = await Promise.all([fetch(`/api/customers/history?id=${encodeURIComponent(customer.id)}`), fetch(`/api/credit?customerId=${encodeURIComponent(customer.id)}`)]);
+      if (!response.ok || !creditResponse.ok) throw new Error('تعذر تحميل مسحوبات العميل وحساب الآجل');
+      const [data, credit] = await Promise.all([response.json(), creditResponse.json()]);
+      setCustomerHistory({ id: customer.id, name: customer.name, orders: data.orders, creditOrders: credit.orders });
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تحميل مسحوبات العميل'); }
+  };
+
+  const handleCreditPayment = async (orderId: string, outstandingCents: number) => {
+    if (!customerHistory) return;
+    const existing = localStorage.getItem('bon_pending_credit_payment');
+    let payload: { id: string; orderId: string; shiftId: string; amountCents: number; paymentMethod: string };
+    if (existing) {
+      try { payload = JSON.parse(existing); } catch { triggerAlert('error', 'تعذر قراءة السداد المعلق؛ يلزم مراجعته'); return; }
+      if (payload.orderId !== orderId) { triggerAlert('error', 'تحقق أولًا من السداد المعلق للفاتورة السابقة'); return; }
+      if (!window.confirm('يوجد سداد لم يتأكد رده. إعادة التحقق من نفس العملية؟')) return;
+    } else {
+      const value = window.prompt(`المبلغ المدفوع بالجنيه (المتبقي ${(outstandingCents / 100).toFixed(2)}):`);
+      if (value === null) return;
+      const amount = Number(value);
+      const amountCents = Math.round(amount * 100);
+      if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - amountCents) > 1e-7 || amountCents > outstandingCents) { triggerAlert('error', 'مبلغ السداد غير صالح أو أكبر من المتبقي'); return; }
+      const method = window.prompt('طريقة السداد: 1 نقدي، 2 فيزا، 3 إنستا باي، 4 فودافون كاش', '1');
+      if (method === null) return;
+      const paymentMethod = ({ '1': 'CASH', '2': 'VISA', '3': 'INSTAPAY', '4': 'VODAFONE_CASH' } as Record<string, string>)[method.trim()] || method.trim().toUpperCase();
+      if (!['CASH','VISA','INSTAPAY','VODAFONE_CASH'].includes(paymentMethod)) { triggerAlert('error', 'طريقة السداد غير صالحة'); return; }
+      try {
+        const response = await fetch('/api/shifts/active'); const data = await response.json();
+        if (!response.ok || !data.activeShift?.id) throw new Error('يلزم فتح وردية لتسجيل السداد');
+        payload = { id: crypto.randomUUID(), orderId, shiftId: data.activeShift.id, amountCents, paymentMethod };
+        localStorage.setItem('bon_pending_credit_payment', JSON.stringify(payload));
+      } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر فحص الوردية'); return; }
+    }
+    try {
+      const response = await fetch('/api/credit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const data = await response.json();
+      if (!response.ok && data.definitive) { localStorage.removeItem('bon_pending_credit_payment'); triggerAlert('error', data.error || 'تعذر تسجيل السداد'); return; }
+      if (!response.ok) throw new Error('تعذر التأكد');
+      localStorage.removeItem('bon_pending_credit_payment');
+      const customer = customers.find(c => c.id === customerHistory.id);
+      if (customer) await openCustomerHistory(customer);
+      triggerAlert('success', 'تم تسجيل السداد');
+    } catch { triggerAlert('error', 'تعذر التأكد من السداد. أعد التحقق من نفس الفاتورة قبل تسجيل سداد آخر.'); }
   };
 
   const openItemSales = async (id: string, name: string) => {
@@ -4176,7 +4213,9 @@ export default function AdminPage() {
 
       {itemSales && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setItemSales(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مبيعات {itemSales.name} من الأحدث للأقدم</h3><button onClick={() => setItemSales(null)}>إغلاق</button></div>{itemSales.lines.length === 0 && <p>لا توجد مبيعات مسجلة.</p>}{itemSales.lines.map(line => <div key={line.id} className="rounded-lg border border-white/10 p-3 text-xs">{new Date(line.order.createdAt).toLocaleString('ar-EG')} — {line.order.receiptNumber || 'فاتورة'} — {line.order.customerName || 'عميل غير مسجل'} — الكمية {line.qty} — سعر الوحدة {line.unitPrice.toFixed(2)} ج — قيمة السطر {line.totalPrice.toFixed(2)} ج {line.modifiers.length ? `— إضافات: ${line.modifiers.map(mod => mod.modifier.name).join('، ')}` : ''} {line.order.returnStatus !== 'NONE' ? '— الفاتورة بها مرتجع' : ''}</div>)}</div></div>}
 
-      {customerHistory && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setCustomerHistory(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مسحوبات ومرتجعات {customerHistory.name}</h3><button onClick={() => setCustomerHistory(null)}>إغلاق</button></div>{customerHistory.orders.length === 0 && <p>لا توجد فواتير لهذا العميل.</p>}{customerHistory.orders.map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs space-y-2"><p>{order.receiptNumber} — {new Date(order.createdAt).toLocaleString('ar-EG')} — الفاتورة {order.total.toFixed(2)} ج — المرتجع {(order.returnedAmount || 0).toFixed(2)} ج</p>{order.items.map(line => <p key={line.id}>{line.item?.name || 'صنف'} × {line.qty} — {line.totalPrice.toFixed(2)} ج</p>)}{order.returns?.map(ret => <p key={ret.id} className="text-rose-300">مرتجع {new Date(ret.createdAt).toLocaleString('ar-EG')}: {ret.items.map(item => `${item.item.name} × ${item.quantity}`).join('، ')} — {ret.refundAmount.toFixed(2)} ج</p>)}</div>)}</div></div>}
+      {customerHistory && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setCustomerHistory(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مسحوبات ومرتجعات {customerHistory.name}</h3><button onClick={() => setCustomerHistory(null)}>إغلاق</button></div>
+        {customerHistory.creditOrders.map(order => <div key={order.id} className="rounded-lg border border-amber-500/30 p-3 text-xs space-y-2"><p>آجل {order.receiptNumber || 'فاتورة'} — المتبقي {(order.outstandingCents / 100).toFixed(2)} ج</p><button type="button" onClick={() => void handleCreditPayment(order.id, order.outstandingCents)} className="text-amber-300 underline">تسجيل أو التحقق من سداد</button>{order.creditPayments.map(payment => <p key={payment.id}>{new Date(payment.createdAt).toLocaleString('ar-EG')} — {payment.kind === 'PAYMENT' ? 'سداد' : 'رد للعميل'} — {(payment.amountCents / 100).toFixed(2)} ج — {payment.paymentMethod}</p>)}</div>)}
+        {customerHistory.orders.length === 0 && <p>لا توجد فواتير لهذا العميل.</p>}{customerHistory.orders.map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs space-y-2"><p>{order.receiptNumber} — {new Date(order.createdAt).toLocaleString('ar-EG')} — الفاتورة {order.total.toFixed(2)} ج — المرتجع {(order.returnedAmount || 0).toFixed(2)} ج</p>{order.items.map(line => <p key={line.id}>{line.item?.name || 'صنف'} × {line.qty} — {line.totalPrice.toFixed(2)} ج</p>)}{order.returns?.map(ret => <p key={ret.id} className="text-rose-300">مرتجع {new Date(ret.createdAt).toLocaleString('ar-EG')}: {ret.items.map(item => `${item.item.name} × ${item.quantity}`).join('، ')} — {ret.refundAmount.toFixed(2)} ج</p>)}</div>)}</div></div>}
 
       {/* MODALS: Add Customer */}
       {showAddCustModal && (
@@ -4477,6 +4516,7 @@ export default function AdminPage() {
                             )}
                           </td>
                           <td className="p-3">
+                            {order.paymentMethod === 'DEFERRED' && <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px] font-bold">آجل</span>}
                             {order.paymentMethod === 'CASH' && (
                               <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-[10px] font-bold">
                                 💵 نقدي
@@ -4590,6 +4630,7 @@ export default function AdminPage() {
                 <span className="text-gray-400 block text-[10px]">طريقة الدفع:</span>
                 <span className="font-bold text-gray-900">
                   {selectedOrderReceipt.paymentMethod === 'CASH' && 'نقدي (كاش)'}
+                  {selectedOrderReceipt.paymentMethod === 'DEFERRED' && 'آجل على حساب العميل'}
                   {selectedOrderReceipt.paymentMethod === 'VISA' && 'بطاقة فيزا (Visa)'}
                   {selectedOrderReceipt.paymentMethod === 'INSTAPAY' && 'إنستا باي (InstaPay)'}
                   {selectedOrderReceipt.paymentMethod === 'VODAFONE_CASH' && 'فودافون كاش'}

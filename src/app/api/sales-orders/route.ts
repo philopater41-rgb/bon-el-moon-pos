@@ -44,6 +44,7 @@ export async function GET(request: Request) {
         shift: { select: { id: true, openedAt: true } },
         table: { select: { name: true } },
         returns: { include: { items: true } },
+        creditPayments: { select: { amountCents: true } },
         items: {
           include: {
             item: { select: { name: true } },
