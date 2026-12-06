@@ -64,6 +64,7 @@ async function runBackup() {
       creditPayments,
       customerItemPrices,
       itemBarcodes,
+      onlineMenu,
     ] = await Promise.all([
       prisma.user.findMany(),
       prisma.category.findMany(),
@@ -88,6 +89,7 @@ async function runBackup() {
       prisma.creditPayment.findMany(),
       prisma.customerItemPrice.findMany(),
       prisma.itemBarcode.findMany(),
+      prisma.$queryRaw`SELECT version, document, updated_at FROM menu_online.state WHERE id = 'menu'`.catch(() => null),
     ]);
 
     const backupData = {
@@ -125,6 +127,7 @@ async function runBackup() {
         creditPayments,
         customerItemPrices,
         itemBarcodes,
+        onlineMenu,
       },
     };
 

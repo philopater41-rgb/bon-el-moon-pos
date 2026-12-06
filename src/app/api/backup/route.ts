@@ -30,6 +30,7 @@ export async function GET() {
       creditPayments,
       customerItemPrices,
       itemBarcodes,
+      onlineMenu,
     ] = await Promise.all([
       prisma.user.findMany(),
       prisma.category.findMany(),
@@ -54,6 +55,7 @@ export async function GET() {
       prisma.creditPayment.findMany(),
       prisma.customerItemPrice.findMany(),
       prisma.itemBarcode.findMany(),
+      prisma.$queryRaw`SELECT version, document, updated_at FROM menu_online.state WHERE id = 'menu'`.catch(() => null),
     ]);
 
     const backupData = {
@@ -84,6 +86,7 @@ export async function GET() {
         creditPayments,
         customerItemPrices,
         itemBarcodes,
+        onlineMenu,
       },
     };
 
