@@ -40,6 +40,7 @@ export interface LocalCustomer {
   type: string; // "INDIVIDUAL" | "COMPANY" | "HOSPITAL" | "CAFE" | "OTHER"
   discountRate: number; // e.g. 10.0 for 10%
   notes?: string | null;
+  itemPrices?: Array<{ itemId: string; price: number }>;
 }
 
 export interface LocalDiscountReason {
@@ -62,6 +63,8 @@ export interface LocalCartItem {
   unitPrice: number;
   totalPrice: number;
   discountRate?: number;
+  customerFixedPrice?: boolean;
+  standardUnitPrice?: number;
   comment?: string | null;
   modifiers: LocalCartItemModifier[];
 }
@@ -112,6 +115,9 @@ export interface LocalSalesOrder {
     qty: number;
     unitPrice: number;
     totalPrice: number;
+    customerPriceFixed?: boolean;
+    invoiceDiscountRate?: number | null;
+    itemDiscountRate?: number;
     comment?: string | null;
     modifiers: {
       modifierId: string;

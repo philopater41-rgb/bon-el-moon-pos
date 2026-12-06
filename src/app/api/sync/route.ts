@@ -14,6 +14,9 @@ interface SyncOrderItem {
   qty: number;
   unitPrice: number;
   totalPrice: number;
+  customerPriceFixed?: boolean;
+  invoiceDiscountRate?: number | null;
+  itemDiscountRate?: number;
   comment?: string | null;
   modifiers?: SyncOrderItemModifier[];
 }
@@ -153,6 +156,8 @@ export async function POST(request: Request) {
             const tracked = itemExists.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(validItemId)));
             const weighted = (tracked && ['kg', 'g'].includes(tracked.rawMaterial.deductUnit)) || Boolean(legacyByItem.get(validItemId));
             if (!Number.isFinite(item.qty) || item.qty <= 0 || (!weighted && !Number.isInteger(item.qty)) || (weighted && Math.abs(item.qty * 1000 - Math.round(item.qty * 1000)) > 1e-7)) throw new Error('كمية الصنف غير صالحة');
+            if (item.invoiceDiscountRate !== undefined && item.invoiceDiscountRate !== null && (!Number.isFinite(item.invoiceDiscountRate) || item.invoiceDiscountRate < 0 || item.invoiceDiscountRate > 100)) throw new Error('نسبة خصم الفاتورة غير صالحة');
+            if (item.itemDiscountRate !== undefined && (!Number.isFinite(item.itemDiscountRate) || item.itemDiscountRate < 0 || item.itemDiscountRate > 100)) throw new Error('نسبة خصم الصنف غير صالحة');
 
             const validModifiers = [];
             for (const mod of item.modifiers || []) {
@@ -172,6 +177,9 @@ export async function POST(request: Request) {
               qty: item.qty,
               unitPrice: item.unitPrice,
               totalPrice: item.totalPrice,
+              customerPriceFixed: item.customerPriceFixed === true,
+              invoiceDiscountRate: item.invoiceDiscountRate ?? null,
+              itemDiscountRate: item.itemDiscountRate ?? 0,
               comment: item.comment?.trim() || null,
               modifiers: {
                 create: validModifiers,

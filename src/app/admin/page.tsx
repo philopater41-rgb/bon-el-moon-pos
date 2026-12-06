@@ -191,6 +191,12 @@ export default function AdminPage() {
   // 3. Customers & Discounts State
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [customerGroup, setCustomerGroup] = useState<'ALL' | 'CUSTOMERS' | 'WHOLESALE'>('ALL');
+  const [customerPrices, setCustomerPrices] = useState<Array<{ itemId: string; price: number; item: { name: string } }>>([]);
+  const [customerPriceCatalog, setCustomerPriceCatalog] = useState<Array<{ id: string; name: string; category: { name: string } }>>([]);
+  const [customerPriceSearch, setCustomerPriceSearch] = useState('');
+  const [customerPriceItem, setCustomerPriceItem] = useState('');
+  const [customerPriceValue, setCustomerPriceValue] = useState('');
   const [customerHistory, setCustomerHistory] = useState<{ id: string; name: string; orders: OrderView[]; creditOrders: Array<{ id: string; receiptNumber: string | null; total: number; outstandingCents: number; creditPayments: Array<{ id: string; amountCents: number; kind: string; paymentMethod: string; createdAt: string }> }> } | null>(null);
   const [discountReasons, setDiscountReasons] = useState<DiscountReason[]>([]);
   const [showAddCustModal, setShowAddCustModal] = useState(false);
@@ -199,7 +205,7 @@ export default function AdminPage() {
   const [newCustType, setNewCustType] = useState('INDIVIDUAL');
   const [customCustType, setCustomCustType] = useState('');
   const [newCustDiscount, setNewCustDiscount] = useState('0');
-  const newCustNotes = '';
+  const [newCustNotes, setNewCustNotes] = useState('');
   const [newReasonText, setNewReasonText] = useState('');
   const [newReasonRate, setNewReasonRate] = useState('');
 
@@ -670,6 +676,7 @@ export default function AdminPage() {
       setNewCustName('');
       setNewCustPhone('');
       setNewCustDiscount('0');
+      setNewCustNotes('');
       fetchCustomersAndReasons();
     } catch (caught: unknown) {
       const err = caught instanceof Error ? caught : new Error(String(caught));
@@ -710,13 +717,51 @@ export default function AdminPage() {
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تعديل الفئة'); }
   };
 
+  const handleEditCustomerNotes = async (customer: CustomerSummary) => {
+    const notes = window.prompt(`ملاحظات داخلية عن ${customer.name} (لا تظهر في الفاتورة):`, customer.notes || '');
+    if (notes === null) return;
+    try {
+      const response = await fetch('/api/customers', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: customer.id, notes }) });
+      if (!response.ok) throw new Error('تعذر حفظ الملاحظات');
+      await fetchCustomersAndReasons();
+      triggerAlert('success', 'تم حفظ ملاحظات العميل');
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر حفظ الملاحظات'); }
+  };
+
   const openCustomerHistory = async (customer: CustomerSummary) => {
     try {
-      const [response, creditResponse] = await Promise.all([fetch(`/api/customers/history?id=${encodeURIComponent(customer.id)}`), fetch(`/api/credit?customerId=${encodeURIComponent(customer.id)}`)]);
-      if (!response.ok || !creditResponse.ok) throw new Error('تعذر تحميل مسحوبات العميل وحساب الآجل');
-      const [data, credit] = await Promise.all([response.json(), creditResponse.json()]);
+      const [response, creditResponse, pricesResponse] = await Promise.all([fetch(`/api/customers/history?id=${encodeURIComponent(customer.id)}`), fetch(`/api/credit?customerId=${encodeURIComponent(customer.id)}`), fetch(`/api/customer-prices?customerId=${encodeURIComponent(customer.id)}`)]);
+      if (!response.ok || !creditResponse.ok || !pricesResponse.ok) throw new Error('تعذر تحميل بيانات العميل');
+      const [data, credit, prices] = await Promise.all([response.json(), creditResponse.json(), pricesResponse.json()]);
+      setCustomerPrices(prices.prices); setCustomerPriceCatalog(prices.items); setCustomerPriceItem(''); setCustomerPriceValue(''); setCustomerPriceSearch('');
       setCustomerHistory({ id: customer.id, name: customer.name, orders: data.orders, creditOrders: credit.orders });
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تحميل مسحوبات العميل'); }
+  };
+
+  const saveCustomerPrice = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!customerHistory || !customerPriceItem || customerPriceValue.trim() === '') return;
+    const price = Number(customerPriceValue);
+    if (!Number.isFinite(price) || price < 0) { triggerAlert('error', 'أدخل سعرًا صحيحًا'); return; }
+    try {
+      const response = await fetch('/api/customer-prices', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customerId: customerHistory.id, itemId: customerPriceItem, price }) });
+      if (!response.ok) throw new Error('تعذر حفظ السعر');
+      const refreshed = await fetch(`/api/customer-prices?customerId=${encodeURIComponent(customerHistory.id)}`);
+      if (!refreshed.ok) throw new Error('تم الحفظ لكن تعذر تحديث القائمة');
+      setCustomerPrices((await refreshed.json()).prices); setCustomerPriceItem(''); setCustomerPriceValue('');
+      triggerAlert('success', 'تم حفظ السعر الثابت؛ حدّث الكاشير ليظهر السعر الجديد');
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر حفظ السعر'); }
+  };
+
+  const removeCustomerPrice = async (itemId: string) => {
+    if (!customerHistory || !window.confirm('إلغاء السعر الثابت لهذا الصنف؟')) return;
+    try {
+      const query = new URLSearchParams({ customerId: customerHistory.id, itemId });
+      const response = await fetch(`/api/customer-prices?${query}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error('تعذر إلغاء السعر');
+      setCustomerPrices(prices => prices.filter(price => price.itemId !== itemId));
+      triggerAlert('success', 'تم إلغاء السعر الثابت؛ حدّث الكاشير');
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر إلغاء السعر'); }
   };
 
   const handleCreditPayment = async (orderId: string, outstandingCents: number) => {
@@ -2242,6 +2287,7 @@ export default function AdminPage() {
               <div className="glass-panel p-5 rounded-2xl border border-white/5 space-y-3">
                 <h4 className="text-xs font-bold text-white">العملاء المسجلون</h4>
                 <input aria-label="بحث العملاء" value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="بحث باسم العميل أو الهاتف" className="w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white" />
+                <select aria-label="فلتر نوع العملاء" value={customerGroup} onChange={e => setCustomerGroup(e.target.value as 'ALL' | 'CUSTOMERS' | 'WHOLESALE')} className="w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white"><option value="ALL">كل العملاء</option><option value="CUSTOMERS">عملاء</option><option value="WHOLESALE">جملة</option></select>
                 <div className="overflow-x-auto rounded-xl border border-white/5">
                   <table className="w-full text-right text-xs">
                     <thead className="bg-slate-900/80 text-gray-400 border-b border-white/5">
@@ -2270,7 +2316,7 @@ export default function AdminPage() {
                           </td>
                         </tr>
                       ) : (
-                        [...customers].filter(c => `${c.name} ${c.phone || ''}`.toLocaleLowerCase('ar').includes(customerSearch.trim().toLocaleLowerCase('ar'))).sort((a,b) => a.name.localeCompare(b.name, 'ar')).map((c) => (
+                        [...customers].filter(c => (customerGroup === 'ALL' || (customerGroup === 'WHOLESALE' ? c.type === 'WHOLESALE' : c.type !== 'WHOLESALE')) && `${c.name} ${c.phone || ''}`.toLocaleLowerCase('ar').includes(customerSearch.trim().toLocaleLowerCase('ar'))).sort((a,b) => a.name.localeCompare(b.name, 'ar')).map((c) => (
                           <tr key={c.id} className="hover:bg-white/5">
                             <td className="p-3 font-semibold text-white">{c.name}</td>
                             <td className="p-3">
@@ -2279,8 +2325,9 @@ export default function AdminPage() {
                                 {c.type === 'HOSPITAL' && 'مستشفى / أطباء'}
                                 {c.type === 'CAFE' && 'كافيه / مطعم'}
                                 {c.type === 'INDIVIDUAL' && 'زبون مميز'}
+                                {c.type === 'WHOLESALE' && 'جملة'}
                                 {c.type === 'OTHER' && 'أخرى'}
-                                {!['COMPANY','HOSPITAL','CAFE','INDIVIDUAL','OTHER'].includes(c.type) && c.type}
+                                {!['COMPANY','HOSPITAL','CAFE','INDIVIDUAL','WHOLESALE','OTHER'].includes(c.type) && c.type}
                               </span>
                             </td>
                             <td className="p-3 font-mono text-gray-400">{c.phone || '-'}</td>
@@ -2291,6 +2338,7 @@ export default function AdminPage() {
                             <td className="p-3 text-center">
                               <button type="button" onClick={() => void openCustomerHistory(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">المسحوبات والمرتجعات</button>
                               <button type="button" onClick={() => void handleEditCustomerType(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">تعديل الفئة</button>
+                              <button type="button" onClick={() => void handleEditCustomerNotes(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">{c.notes ? 'عرض وتعديل الملاحظات' : 'إضافة ملاحظات'}</button>
                               <button type="button" onClick={() => handleEditCustomerDiscount(c)} className="p-1.5 text-amber-400 hover:bg-white/10 rounded-lg" title="تعديل نسبة الخصم" aria-label={`تعديل نسبة خصم ${c.name}`}>تعديل الخصم</button>
                               <button
                                 type="button"
@@ -3018,7 +3066,6 @@ export default function AdminPage() {
                 <label className="block text-xs text-gray-300 mb-1">رقم الهاتف</label>
                 <input type="text" value={newSuppPhone} onChange={(e) => setNewSuppPhone(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right" placeholder="01xxxxxxxxx" />
               </div>
-              {newCustType === 'OTHER' && <input aria-label="فئة عميل جديدة" value={customCustType} onChange={e => setCustomCustType(e.target.value)} placeholder="اسم الفئة الجديدة" className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" />}
               <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs mt-2">
                 حفظ المورد
               </button>
@@ -4214,6 +4261,7 @@ export default function AdminPage() {
       {itemSales && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setItemSales(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مبيعات {itemSales.name} من الأحدث للأقدم</h3><button onClick={() => setItemSales(null)}>إغلاق</button></div>{itemSales.lines.length === 0 && <p>لا توجد مبيعات مسجلة.</p>}{itemSales.lines.map(line => <div key={line.id} className="rounded-lg border border-white/10 p-3 text-xs">{new Date(line.order.createdAt).toLocaleString('ar-EG')} — {line.order.receiptNumber || 'فاتورة'} — {line.order.customerName || 'عميل غير مسجل'} — الكمية {line.qty} — سعر الوحدة {line.unitPrice.toFixed(2)} ج — قيمة السطر {line.totalPrice.toFixed(2)} ج {line.modifiers.length ? `— إضافات: ${line.modifiers.map(mod => mod.modifier.name).join('، ')}` : ''} {line.order.returnStatus !== 'NONE' ? '— الفاتورة بها مرتجع' : ''}</div>)}</div></div>}
 
       {customerHistory && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setCustomerHistory(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مسحوبات ومرتجعات {customerHistory.name}</h3><button onClick={() => setCustomerHistory(null)}>إغلاق</button></div>
+        <section className="rounded-lg border border-cyan-500/30 p-3 space-y-2 text-xs"><h4 className="font-bold">أسعار ثابتة خاصة بالعميل</h4><p>السعر الثابت نهائي للصنف ولا يطبق عليه خصم الفاتورة. الإضافات تحسب بسعرها.</p><form onSubmit={saveCustomerPrice} className="space-y-2"><input aria-label="بحث الأصناف للسعر الثابت" value={customerPriceSearch} onChange={e => setCustomerPriceSearch(e.target.value)} placeholder="ابحث عن الصنف" className="w-full bg-slate-900 rounded p-2" /><select aria-label="الصنف للسعر الثابت" required value={customerPriceItem} onChange={e => setCustomerPriceItem(e.target.value)} className="w-full bg-slate-900 rounded p-2"><option value="">اختر الصنف</option>{customerPriceCatalog.filter(item => `${item.name} ${item.category.name}`.toLocaleLowerCase('ar').includes(customerPriceSearch.trim().toLocaleLowerCase('ar'))).map(item => <option key={item.id} value={item.id}>{item.name} — {item.category.name}</option>)}</select><input aria-label="السعر الثابت" required type="number" min="0" step="0.01" value={customerPriceValue} onChange={e => setCustomerPriceValue(e.target.value)} placeholder="السعر بالجنيه" className="w-full bg-slate-900 rounded p-2" /><button type="submit" className="text-cyan-300 underline">حفظ السعر</button></form>{customerPrices.map(price => <p key={price.itemId}>{price.item.name}: {price.price.toFixed(2)} ج <button type="button" onClick={() => { setCustomerPriceItem(price.itemId); setCustomerPriceValue(String(price.price)); }} className="text-amber-300 underline">تعديل</button> <button type="button" onClick={() => void removeCustomerPrice(price.itemId)} className="text-rose-300 underline">إلغاء</button></p>)}</section>
         {customerHistory.creditOrders.map(order => <div key={order.id} className="rounded-lg border border-amber-500/30 p-3 text-xs space-y-2"><p>آجل {order.receiptNumber || 'فاتورة'} — المتبقي {(order.outstandingCents / 100).toFixed(2)} ج</p><button type="button" onClick={() => void handleCreditPayment(order.id, order.outstandingCents)} className="text-amber-300 underline">تسجيل أو التحقق من سداد</button>{order.creditPayments.map(payment => <p key={payment.id}>{new Date(payment.createdAt).toLocaleString('ar-EG')} — {payment.kind === 'PAYMENT' ? 'سداد' : 'رد للعميل'} — {(payment.amountCents / 100).toFixed(2)} ج — {payment.paymentMethod}</p>)}</div>)}
         {customerHistory.orders.length === 0 && <p>لا توجد فواتير لهذا العميل.</p>}{customerHistory.orders.map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs space-y-2"><p>{order.receiptNumber} — {new Date(order.createdAt).toLocaleString('ar-EG')} — الفاتورة {order.total.toFixed(2)} ج — المرتجع {(order.returnedAmount || 0).toFixed(2)} ج</p>{order.items.map(line => <p key={line.id}>{line.item?.name || 'صنف'} × {line.qty} — {line.totalPrice.toFixed(2)} ج</p>)}{order.returns?.map(ret => <p key={ret.id} className="text-rose-300">مرتجع {new Date(ret.createdAt).toLocaleString('ar-EG')}: {ret.items.map(item => `${item.item.name} × ${item.quantity}`).join('، ')} — {ret.refundAmount.toFixed(2)} ج</p>)}</div>)}</div></div>}
 
@@ -4237,10 +4285,11 @@ export default function AdminPage() {
                   <label className="block text-xs text-gray-300 mb-1">فئة العميل</label>
                   <select value={newCustType} onChange={(e) => setNewCustType(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right">
                     <option value="INDIVIDUAL">زبون مميز</option>
+                    <option value="WHOLESALE">جملة</option>
                     <option value="COMPANY">شركة / مؤسسة</option>
                     <option value="HOSPITAL">مستشفى / أطباء</option>
                     <option value="CAFE">كافيه / مطعم</option>
-                    {[...new Set(customers.map(c => c.type))].filter(type => !['INDIVIDUAL','COMPANY','HOSPITAL','CAFE','OTHER'].includes(type)).sort((a,b) => a.localeCompare(b,'ar')).map(type => <option key={type} value={type}>{type}</option>)}
+                    {[...new Set(customers.map(c => c.type))].filter(type => !['INDIVIDUAL','WHOLESALE','COMPANY','HOSPITAL','CAFE','OTHER'].includes(type)).sort((a,b) => a.localeCompare(b,'ar')).map(type => <option key={type} value={type}>{type}</option>)}
                     <option value="OTHER">أخرى</option>
                   </select>
                 </div>
@@ -4249,6 +4298,8 @@ export default function AdminPage() {
                   <input type="number" min="0" max="100" step="any" value={newCustDiscount} onChange={(e) => setNewCustDiscount(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white text-right" placeholder="15" />
                 </div>
               </div>
+              {newCustType === 'OTHER' && <input aria-label="فئة عميل جديدة" value={customCustType} onChange={e => setCustomCustType(e.target.value)} placeholder="اسم الفئة الجديدة" className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" />}
+              <label className="block text-xs text-gray-300">ملاحظات داخلية (لا تظهر في الفاتورة)<textarea value={newCustNotes} onChange={e => setNewCustNotes(e.target.value)} className="mt-1 w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" /></label>
               <button type="submit" className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs mt-2">
                 حفظ العميل
               </button>

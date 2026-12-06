@@ -61,6 +61,9 @@ async function runBackup() {
       restockLogs,
       attendanceRecords,
       cashTransactions,
+      creditPayments,
+      customerItemPrices,
+      itemBarcodes,
     ] = await Promise.all([
       prisma.user.findMany(),
       prisma.category.findMany(),
@@ -82,6 +85,9 @@ async function runBackup() {
       prisma.restockLog.findMany(),
       prisma.attendanceRecord.findMany(),
       prisma.cashTransaction.findMany(),
+      prisma.creditPayment.findMany(),
+      prisma.customerItemPrice.findMany(),
+      prisma.itemBarcode.findMany(),
     ]);
 
     const backupData = {
@@ -116,6 +122,9 @@ async function runBackup() {
         restockLogs,
         attendanceRecords,
         cashTransactions,
+        creditPayments,
+        customerItemPrices,
+        itemBarcodes,
       },
     };
 

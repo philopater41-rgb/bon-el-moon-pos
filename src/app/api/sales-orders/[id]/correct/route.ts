@@ -8,7 +8,7 @@ import { findLegacyWeight } from '@/lib/legacy-weight';
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const { lineId, oldItemId, replacementId, shiftId, expectedTotal, expectedReplacementPrice } = await request.json();
+    const { lineId, oldItemId, replacementId, shiftId, expectedTotal, expectedReplacementPrice, expectedCustomerPrice } = await request.json();
     if (![lineId, oldItemId, replacementId, shiftId].every(value => typeof value === 'string' && value) || !Number.isFinite(expectedTotal) || !Number.isFinite(expectedReplacementPrice)) throw new Error('بيانات تصحيح الفاتورة غير مكتملة');
     if (oldItemId === replacementId) throw new Error('اختر صنفاً مختلفاً');
     const result = await prisma.$transaction(async tx => {
@@ -27,6 +27,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if (!replacement?.isActive) throw new Error('الصنف البديل غير متاح');
       if (!Number.isFinite(replacement.price) || replacement.price < 0) throw new Error('سعر الصنف البديل غير صالح');
       if (Math.abs(replacement.price - expectedReplacementPrice) > 1e-6) throw new Error('سعر الصنف البديل تغير؛ حدّث القائمة وحاول مجدداً');
+      const customerPrice = order.customerId ? await tx.customerItemPrice.findUnique({ where: { customerId_itemId: { customerId: order.customerId, itemId: replacement.id } } }) : null;
+      if ((customerPrice?.price ?? null) !== (expectedCustomerPrice ?? null)) throw new Error('سعر العميل تغير؛ حدّث القائمة وحاول مجدداً');
+      if (line.invoiceDiscountRate === null && customerPrice) throw new Error('هذه فاتورة قديمة؛ استخدم المرتجع وسجّل الصنف بسعر العميل في فاتورة جديدة');
+      const replacementUnitPrice = customerPrice?.price ?? replacement.price;
       const legacyNew = replacement.recipe.length ? null : await findLegacyWeight(tx, replacement.id);
       const tracked = replacement.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(replacement.id)));
       const oldIngredients = await tx.recipe.findMany({ where: { itemId: oldItemId }, include: { rawMaterial: true } });
@@ -39,18 +43,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if ((!weighted && !Number.isInteger(line.qty)) || (weighted && Math.abs(line.qty * 1000 - Math.round(line.qty * 1000)) > 1e-7)) throw new Error('كمية السطر لا تناسب وحدة الصنف البديل');
       const originalGross = line.qty * line.unitPrice;
       if (originalGross <= 0 || line.totalPrice < 0 || line.totalPrice > originalGross + 1e-6) throw new Error('لا يمكن تحديد خصم السطر الأصلي');
-      const lineNet = replacement.price * line.qty * (line.totalPrice / originalGross);
       const previousLineSum = order.items.reduce((sum, item) => sum + item.totalPrice, 0);
       if (previousLineSum <= 0 || order.total < 0 || order.total > previousLineSum + 0.01) throw new Error('لا يمكن تحديد خصم الفاتورة الأصلي');
-      const subtotal = Math.round((order.subtotal - originalGross + replacement.price * line.qty) * 100) / 100;
-      const total = Math.round((previousLineSum - line.totalPrice + lineNet) * order.total / previousLineSum * 100) / 100;
+      const lineNet = line.invoiceDiscountRate === null
+        ? replacementUnitPrice * line.qty * (line.totalPrice / originalGross)
+        : replacementUnitPrice * line.qty * (customerPrice ? 1 : (1 - line.itemDiscountRate / 100) * (1 - line.invoiceDiscountRate / 100));
+      const subtotal = Math.round((order.subtotal - originalGross + replacementUnitPrice * line.qty) * 100) / 100;
+      const total = line.invoiceDiscountRate === null
+        ? Math.round((previousLineSum - line.totalPrice + lineNet) * order.total / previousLineSum * 100) / 100
+        : Math.round((order.total - line.totalPrice + lineNet) * 100) / 100;
       if (order.paymentMethod === 'DEFERRED') {
         const payments = await tx.creditPayment.findMany({ where: { orderId: id }, select: { amountCents: true } });
         if (payments.reduce((sum, payment) => sum + payment.amountCents, 0) > Math.round(total * 100)) throw new Error('التصحيح سيجعل المدفوع أكبر من الإجمالي؛ سجّل مرتجعًا للفرق أولًا');
       }
       const discount = Math.round((subtotal - total) * 100) / 100;
       if (subtotal < 0 || total < 0 || discount < -0.001) throw new Error('قيمة الفاتورة بعد التصحيح غير صالحة');
-      const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacement.price, totalPrice: lineNet, comment: null } });
+      const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacementUnitPrice, totalPrice: lineNet, comment: null, customerPriceFixed: Boolean(customerPrice), itemDiscountRate: customerPrice ? 0 : line.itemDiscountRate } });
       if (!updatedLine.count) throw new Error('تغير الصنف بالتزامن؛ أعد المحاولة');
       const claimed = await tx.salesOrder.updateMany({ where: { id, total: order.total, subtotal: order.subtotal, discount: order.discount, returnedAmount: 0, status: 'COMPLETED' }, data: { subtotal, discount, total } });
       if (!claimed.count) throw new Error('تغيرت الفاتورة بالتزامن؛ أعد فتحها');

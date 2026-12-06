@@ -6,7 +6,8 @@ import Image from 'next/image';
 import { useAppStore } from '@/lib/store';
 import { useOfflineSync } from '@/hooks/useOfflineSync';
 import { createBarcodeScanner } from '@/lib/barcode-scanner';
-import { parseWeightInput } from '@/lib/weight-quantity';
+import { parseWeightInput, weightFromPrice } from '@/lib/weight-quantity';
+import { calculateCartPricing, finalLineTotal } from '@/lib/cart-pricing';
 import { returnedByLine } from '@/lib/return-lines';
 import {
   offlineDB,
@@ -56,7 +57,8 @@ interface ReturnableOrder {
   returnedAmount: number;
   paymentMethod: PaymentMethodType;
   shiftId: string;
-  items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
+  customerId?: string | null;
+  items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; customerPriceFixed?: boolean; invoiceDiscountRate?: number | null; itemDiscountRate?: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
   returns: Array<{ items: Array<{ id: string; itemId: string; quantity: number }> }>;
   creditPayments: Array<{ amountCents: number }>;
 }
@@ -143,6 +145,9 @@ export default function POSPage() {
   const [newCustDiscount, setNewCustDiscount] = useState('0');
   const [newCustNotes, setNewCustNotes] = useState('');
   const [savingCustomer, setSavingCustomer] = useState(false);
+  const [weightEntry, setWeightEntry] = useState<{ item: LocalItem; modifiers: LocalModifier[]; comment: string } | null>(null);
+  const [weightMode, setWeightMode] = useState<'weight' | 'price'>('weight');
+  const [weightValue, setWeightValue] = useState('');
 
   // Payment Method selection & Cashout
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('CASH');
@@ -447,11 +452,8 @@ export default function POSPage() {
   ) => {
     if (!cart) return;
 
-    const subtotal = updatedItems.reduce((acc, item) => acc + item.qty * item.unitPrice, 0);
-    const afterItemDiscounts = updatedItems.reduce((acc, item) => acc + item.totalPrice, 0);
     const rate = customDiscountRate !== null ? customDiscountRate : (cart.discountRate || 0);
-    const total = Math.max(0, Math.round(afterItemDiscounts * (1 - rate / 100) * 100) / 100);
-    const disc = Math.round((subtotal - total) * 100) / 100;
+    const { subtotal, total, discount: disc } = calculateCartPricing(updatedItems, rate);
     const tax = 0;
 
     const updatedCart: LocalCart = {
@@ -466,8 +468,8 @@ export default function POSPage() {
       ...extraFields,
     };
 
-    await offlineDB.carts.put(updatedCart);
     if ((useAppStore.getState().activeTableId || 'takeaway') === updatedCart.id) setCart(updatedCart);
+    await offlineDB.carts.put(updatedCart);
   };
 
   const addItemToCartDirectly = async (
@@ -484,7 +486,9 @@ export default function POSPage() {
     }
 
     const modPriceImpact = selectedModList.reduce((acc, m) => acc + m.priceImpact, 0);
-    const unitPrice = customUnitPrice ?? (item.price + modPriceImpact);
+    const standardUnitPrice = customUnitPrice ?? (item.price + modPriceImpact);
+    const fixed = customers.find(c => c.id === selectedCustomerId)?.itemPrices?.find(p => p.itemId === item.id);
+    const unitPrice = fixed ? fixed.price + modPriceImpact : standardUnitPrice;
 
     // Each weighed package is a separate line, even for the same product.
     const existingIndex = item.stock && ['kg', 'g'].includes(item.stock.unit) ? -1 : cart.items.findIndex(
@@ -513,6 +517,8 @@ export default function POSPage() {
         name: item.name,
         qty: quantity,
         unitPrice,
+        standardUnitPrice,
+        customerFixedPrice: Boolean(fixed),
         totalPrice: quantity * unitPrice,
         comment: comment || null,
         modifiers: selectedModList.map((m) => ({
@@ -533,15 +539,9 @@ export default function POSPage() {
   };
 
 
-  const askWeight = (item: LocalItem): number | null => {
-    if (!item.stock || !['kg', 'g'].includes(item.stock.unit)) return 1;
-    const stockUnit = item.stock.unit as 'kg' | 'g';
-    const unit = stockUnit === 'kg' ? 'كيلوجرام؛ مثال 0.25 أو 250 جرام' : 'جرام؛ مثال 250 أو 0.25 كيلو';
-    const input = window.prompt(`أدخل كمية ${item.name} بـ${unit}`, '');
-    if (input === null) return null;
-    const quantity = parseWeightInput(input, stockUnit);
-    if (quantity === null) { triggerAlert('error', 'أدخل وزنًا صحيحًا أكبر من صفر، مثل 0.25 كيلو أو 250 جرام.'); return null; }
-    return quantity;
+  const beginAddItem = (item: LocalItem, selected: LocalModifier[] = [], comment = '') => {
+    if (!item.stock || !['kg', 'g'].includes(item.stock.unit)) { void addItemToCartDirectly(item, selected, undefined, comment); return; }
+    setWeightMode('weight'); setWeightValue(''); setWeightEntry({ item, modifiers: selected, comment });
   };
 
   // Add Item to Cart
@@ -560,8 +560,7 @@ export default function POSPage() {
       return;
     }
 
-    const quantity = askWeight(item);
-    if (quantity !== null) void addItemToCartDirectly(item, [], undefined, "", quantity);
+    beginAddItem(item);
   };
 
   const handleBarcode = (value: string) => {
@@ -573,7 +572,7 @@ export default function POSPage() {
   };
   useEffect(() => {
     scannerHandler.current = code => {
-      if (showOpenShift || showCloseShift || showExpenseModal || showModifiersModal || showReturnModal || showPrintModal || showPaymentConfirm || showAddCustomerModal) return;
+      if (showOpenShift || showCloseShift || showExpenseModal || showModifiersModal || showReturnModal || showPrintModal || showPaymentConfirm || showAddCustomerModal || weightEntry) return;
       handleBarcode(code);
     };
   });
@@ -613,9 +612,7 @@ export default function POSPage() {
   const confirmModifiers = () => {
     if (!activeItemForMod) return;
     const selectedModObjects = modifiers.filter((m) => selectedMods.includes(m.id));
-    const quantity = askWeight(activeItemForMod);
-    if (quantity === null) return;
-    void addItemToCartDirectly(activeItemForMod, selectedModObjects, undefined, itemComment.trim(), quantity);
+    beginAddItem(activeItemForMod, selectedModObjects, itemComment.trim());
     setShowModifiersModal(false);
     setActiveItemForMod(null);
     setItemComment('');
@@ -701,6 +698,7 @@ export default function POSPage() {
 
   const handleItemDiscount = (id: string, value: string) => {
     if (!cart) return;
+    if (cart.items.find(item => item.id === id)?.customerFixedPrice) return;
     const rate = value === '' ? 0 : Number(value);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) return;
     void saveAndRecalculateCart(cart.items.map(item => item.id === id
@@ -711,20 +709,27 @@ export default function POSPage() {
   // Customer Select Handler
   const handleSelectCustomer = async (custId: string, newCustomer?: LocalCustomer) => {
     setSelectedCustomerId(custId);
+    const customer = newCustomer ?? customers.find((c) => c.id === custId);
+    const repriced = (cart?.items || []).map(line => {
+      const standard = line.standardUnitPrice ?? line.unitPrice;
+      const fixed = customer?.itemPrices?.find(p => p.itemId === line.itemId);
+      const price = fixed ? fixed.price + line.modifiers.reduce((sum, m) => sum + m.unitPriceImpact, 0) : standard;
+      const discountRate = fixed ? 0 : (line.discountRate || 0);
+      return { ...line, standardUnitPrice: standard, unitPrice: price, customerFixedPrice: Boolean(fixed), discountRate, totalPrice: line.qty * price * (1 - discountRate / 100) };
+    });
     if (!custId) {
-      await saveAndRecalculateCart(cart?.items || [], 0, { customerId: null, customerName: null, discountReason: null });
+      await saveAndRecalculateCart(repriced, 0, { customerId: null, customerName: null, discountReason: null });
       setDiscountVal('');
       setDiscountReason('');
       return;
     }
 
-    const customer = newCustomer ?? customers.find((c) => c.id === custId);
     if (customer) {
       const discount = customer.discountRate || 0;
       setDiscountVal(String(discount));
       const reasonLabel = `خصم ${getCustomerTypeLabel(customer.type)} - ${customer.name}`;
       setDiscountReason(reasonLabel);
-      await saveAndRecalculateCart(cart?.items || [], discount, {
+      await saveAndRecalculateCart(repriced, discount, {
         customerId: customer.id,
         customerName: customer.name,
         discountReason: reasonLabel,
@@ -739,6 +744,7 @@ export default function POSPage() {
       case 'HOSPITAL': return 'مستشفيات';
       case 'CAFE': return 'كافيهات';
       case 'INDIVIDUAL': return 'زبون مميز';
+      case 'WHOLESALE': return 'جملة';
       default: return type || 'عميل';
     }
   };
@@ -839,7 +845,10 @@ export default function POSPage() {
           itemId: i.itemId,
           qty: i.qty,
           unitPrice: i.unitPrice,
-          totalPrice: i.totalPrice,
+          totalPrice: finalLineTotal(i, cart.discountRate || 0),
+          customerPriceFixed: i.customerFixedPrice === true,
+          invoiceDiscountRate: cart.discountRate || 0,
+          itemDiscountRate: i.discountRate || 0,
           comment: i.comment || null,
           modifiers: i.modifiers.map((m) => ({
             modifierId: m.modifierId,
@@ -1026,8 +1035,11 @@ export default function POSPage() {
     const lineSum = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
     const originalGross = line.qty * line.unitPrice;
     if (lineSum <= 0 || originalGross <= 0) { triggerAlert('error', 'لا يمكن حساب فرق هذه الفاتورة تلقائياً'); return; }
-    const newLine = replacement.price * line.qty * line.totalPrice / originalGross;
-    const newTotal = Math.round((lineSum - line.totalPrice + newLine) * selectedReturnOrder.total / lineSum * 100) / 100;
+    const customerPrice = customers.find(c => c.id === selectedReturnOrder.customerId)?.itemPrices?.find(p => p.itemId === replacement.id);
+    if (line.invoiceDiscountRate == null && customerPrice) { triggerAlert('error', 'هذه فاتورة قديمة؛ استخدم المرتجع وسجّل الصنف بسعر العميل في فاتورة جديدة'); return; }
+    const replacementPrice = customerPrice?.price ?? replacement.price;
+    const newLine = line.invoiceDiscountRate == null ? replacementPrice * line.qty * line.totalPrice / originalGross : replacementPrice * line.qty * (customerPrice ? 1 : (1 - (line.itemDiscountRate || 0) / 100) * (1 - line.invoiceDiscountRate / 100));
+    const newTotal = line.invoiceDiscountRate == null ? Math.round((lineSum - line.totalPrice + newLine) * selectedReturnOrder.total / lineSum * 100) / 100 : Math.round((selectedReturnOrder.total - line.totalPrice + newLine) * 100) / 100;
     const delta = Math.round((newTotal - selectedReturnOrder.total) * 100) / 100;
     const settlement = selectedReturnOrder.paymentMethod === 'DEFERRED'
       ? delta > 0 ? `زيادة الدين ${delta.toFixed(2)} جنيه` : delta < 0 ? `تخفيض الدين ${Math.abs(delta).toFixed(2)} جنيه` : 'لا يوجد فرق سعر'
@@ -1035,7 +1047,7 @@ export default function POSPage() {
     if (!window.confirm(`استبدال كل كمية ${line.item.name} بالصنف ${replacement.name}؟\n${settlement}\nسيتم إلغاء إضافات السطر الأصلي وتحديث المخزون.`)) return;
     setSubmittingReturn(true);
     try {
-      const response = await fetch(`/api/sales-orders/${selectedReturnOrder.id}/correct`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lineId: line.id, oldItemId: line.itemId, replacementId: replacement.id, shiftId: activeShift.id, expectedTotal: selectedReturnOrder.total, expectedReplacementPrice: replacement.price }) });
+      const response = await fetch(`/api/sales-orders/${selectedReturnOrder.id}/correct`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lineId: line.id, oldItemId: line.itemId, replacementId: replacement.id, shiftId: activeShift.id, expectedTotal: selectedReturnOrder.total, expectedReplacementPrice: replacement.price, expectedCustomerPrice: customerPrice?.price ?? null }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'تعذر تصحيح الفاتورة');
       triggerAlert('success', `تم تعديل الفاتورة. ${settlement}`);
@@ -1606,6 +1618,7 @@ export default function POSPage() {
                     <span className="text-[10px] text-purple-300">
                       فئة {getCustomerTypeLabel(customers.find(c => c.id === selectedCustomerId)?.type || '')} | خصم الفاتورة {cart?.discountRate || 0}%
                     </span>
+                    {customers.find(c => c.id === selectedCustomerId)?.notes && <span className="block text-[10px] text-amber-200">ملاحظة داخلية: {customers.find(c => c.id === selectedCustomerId)?.notes}</span>}
                   </div>
                 </div>
                 <button
@@ -1677,11 +1690,12 @@ export default function POSPage() {
                         <button onClick={() => handleRemoveItem(item.id)} className="mr-1 text-gray-500 hover:text-rose-400"><Trash2 className="w-3 h-3" /></button>
                       </div>
                     </div>
+                    {item.customerFixedPrice && <span className="text-[10px] text-cyan-300">سعر ثابت للعميل — لا يطبق عليه خصم الفاتورة</span>}
                     <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">خصم الصنف %
-                      <input type="number" min="0" max="100" step="any" value={item.discountRate || ''} onChange={e => handleItemDiscount(item.id, e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" placeholder="0" />
+                      <input disabled={item.customerFixedPrice} type="number" min="0" max="100" step="any" value={item.discountRate || ''} onChange={e => handleItemDiscount(item.id, e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" placeholder="0" />
                     </label>
                     <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">أو خصم الصنف بالجنيه
-                      <input type="number" min="0" max={item.qty * item.unitPrice} step="1" value={Number(((item.qty * item.unitPrice * (item.discountRate || 0) / 100) || 0).toFixed(2))} onChange={e => { const gross = item.qty * item.unitPrice; const amount = Number(e.target.value); if (gross > 0 && Number.isInteger(amount) && amount >= 0 && amount <= gross) handleItemDiscount(item.id, String(amount / gross * 100)); }} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" />
+                      <input disabled={item.customerFixedPrice} type="number" min="0" max={item.qty * item.unitPrice} step="1" value={Number(((item.qty * item.unitPrice * (item.discountRate || 0) / 100) || 0).toFixed(2))} onChange={e => { const gross = item.qty * item.unitPrice; const amount = Number(e.target.value); if (gross > 0 && Number.isInteger(amount) && amount >= 0 && amount <= gross) handleItemDiscount(item.id, String(amount / gross * 100)); }} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" />
                     </label>
                   </div>
                 ))
@@ -1698,10 +1712,10 @@ export default function POSPage() {
               <div className="flex items-center gap-2 text-xs text-amber-300">
                 <label htmlFor="invoice-discount-mode">طريقة خصم الفاتورة</label>
                 <select id="invoice-discount-mode" value={discountMode} onChange={e => setDiscountMode(e.target.value as 'percent' | 'amount')} className="bg-slate-900 rounded p-1 text-white"><option value="percent">نسبة %</option><option value="amount">مبلغ جنيه</option></select>
-                {discountMode === 'amount' && <input aria-label="مبلغ خصم الفاتورة" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="1" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.discountRate ? Math.round(cart.items.reduce((sum, line) => sum + line.totalPrice, 0) * cart.discountRate) / 100 : ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const amount = Number(e.target.value); if (base > 0 && Number.isInteger(amount) && amount >= 0 && amount <= base) handleDiscountChange(String(amount / base * 100)); }} placeholder="جنيه" />}
+                {discountMode === 'amount' && <input aria-label="مبلغ خصم الفاتورة" type="number" min="0" max={cart?.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="1" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.discountRate ? Math.round(cart.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) * cart.discountRate) / 100 : ''} onChange={e => { const base = cart?.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0; const amount = Number(e.target.value); if (base > 0 && Number.isInteger(amount) && amount >= 0 && amount <= base) handleDiscountChange(String(amount / base * 100)); }} placeholder="جنيه" />}
               </div>
               {discountMode === 'amount' && <label className="flex items-center gap-2 text-xs text-amber-300">أو السعر المطلوب بعد الخصم
-                <input aria-label="السعر المطلوب بعد الخصم" type="number" min="0" max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="0.01" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.total || ''} onChange={e => { const base = cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0; const price = Number(e.target.value); if (base > 0 && Number.isFinite(price) && price >= 0 && price <= base) handleDiscountChange(String((base - price) / base * 100)); }} />
+                <input aria-label="السعر المطلوب بعد الخصم" type="number" min={cart?.items.filter(line => line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0} max={cart?.items.reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="0.01" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.total || ''} onChange={e => { const base = cart?.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0; const fixed = cart?.items.filter(line => line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0; const price = Number(e.target.value); if (base > 0 && Number.isFinite(price) && price >= fixed && price <= fixed + base) handleDiscountChange(String((base + fixed - price) / base * 100)); }} />
               </label>}
               {/* Discount selection */}
               {selectedCustomerId ? (
@@ -1932,10 +1946,11 @@ export default function POSPage() {
                     <label className="block text-xs font-semibold text-gray-300 mb-1">فئة العميل</label>
                     <select value={newCustType} onChange={(e) => setNewCustType(e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-xl py-2 px-3 text-white text-xs text-right">
                       <option value="INDIVIDUAL">زبون مميز</option>
+                      <option value="WHOLESALE">جملة</option>
                       <option value="COMPANY">شركة / مؤسسة</option>
                       <option value="HOSPITAL">مستشفى / أطباء</option>
                       <option value="CAFE">كافيه / مطعم</option>
-                      {[...new Set(customers.map(c => c.type))].filter(type => !['INDIVIDUAL','COMPANY','HOSPITAL','CAFE','OTHER'].includes(type)).sort((a,b) => a.localeCompare(b,'ar')).map(type => <option key={type} value={type}>{type}</option>)}
+                      {[...new Set(customers.map(c => c.type))].filter(type => !['INDIVIDUAL','WHOLESALE','COMPANY','HOSPITAL','CAFE','OTHER'].includes(type)).sort((a,b) => a.localeCompare(b,'ar')).map(type => <option key={type} value={type}>{type}</option>)}
                       <option value="OTHER">أخرى</option>
                     </select>
                   </div>
@@ -1945,6 +1960,7 @@ export default function POSPage() {
                   </div>
                 </div>
                 {newCustType === 'OTHER' && <input aria-label="فئة عميل جديدة" value={customCustType} onChange={e => setCustomCustType(e.target.value)} placeholder="اسم الفئة الجديدة" className="w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" />}
+                <label className="block text-xs text-gray-300">ملاحظات داخلية (لا تظهر في الفاتورة)<textarea value={newCustNotes} onChange={e => setNewCustNotes(e.target.value)} className="mt-1 w-full bg-slate-900 border border-white/10 rounded-xl p-2 text-xs text-white" /></label>
                 <button type="submit" disabled={savingCustomer} className="w-full py-2.5 mt-2 bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold rounded-xl text-xs">
                   {savingCustomer ? 'جاري الحفظ...' : 'حفظ وتطبيق الخصم'}
                 </button>
@@ -2372,6 +2388,15 @@ export default function POSPage() {
             </div>
           </div>
         )}
+
+        {weightEntry && (() => {
+          const stockUnit = weightEntry.item.stock?.unit === 'g' ? 'g' : 'kg';
+          const modifierPrice = weightEntry.modifiers.reduce((sum, mod) => sum + mod.priceImpact, 0);
+          const fixed = customers.find(c => c.id === selectedCustomerId)?.itemPrices?.find(p => p.itemId === weightEntry.item.id);
+          const effectivePrice = fixed ? fixed.price + modifierPrice : (weightEntry.item.price + modifierPrice) * (1 - (cart?.discountRate || 0) / 100);
+          const quantity = weightMode === 'price' ? weightFromPrice(weightValue, effectivePrice) : parseWeightInput(weightValue, stockUnit);
+          return <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 no-print" dir="rtl"><div className="w-full max-w-md rounded-2xl bg-slate-900 border border-white/10 p-5 space-y-4"><h3 className="font-bold text-white">إضافة {weightEntry.item.name}</h3><div className="flex gap-2"><button type="button" onClick={() => { setWeightMode('weight'); setWeightValue(''); }} className={`rounded-lg px-3 py-2 text-xs ${weightMode === 'weight' ? 'bg-cyan-700' : 'bg-white/10'}`}>إدخال الوزن</button><button type="button" onClick={() => { setWeightMode('price'); setWeightValue(''); }} className={`rounded-lg px-3 py-2 text-xs ${weightMode === 'price' ? 'bg-cyan-700' : 'bg-white/10'}`}>إدخال السعر</button></div><label className="block text-xs text-gray-200">{weightMode === 'price' ? 'السعر المطلوب بالجنيه بعد الخصم' : `الوزن (${stockUnit === 'kg' ? 'كيلوجرام' : 'جرام'})`}<input autoFocus type="text" inputMode="decimal" value={weightValue} onChange={e => setWeightValue(e.target.value)} placeholder={weightMode === 'price' ? 'مثال: 125' : 'مثال: 0.25 كيلو أو 250 جرام'} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-3 text-white" /></label>{quantity !== null && <p className="text-cyan-200 text-sm">الوزن: {quantity} {stockUnit === 'kg' ? 'كجم' : 'جرام'} — السعر بعد التقريب: {(quantity * effectivePrice).toFixed(2)} ج</p>}<div className="flex gap-2"><button type="button" onClick={() => { if (quantity === null) { triggerAlert('error', 'أدخل وزنًا أو سعرًا صحيحًا أكبر من صفر.'); return; } void addItemToCartDirectly(weightEntry.item, weightEntry.modifiers, undefined, weightEntry.comment, quantity); setWeightEntry(null); }} className="rounded-lg bg-cyan-700 px-4 py-2 text-sm">إضافة للفاتورة</button><button type="button" onClick={() => setWeightEntry(null)} className="rounded-lg bg-white/10 px-4 py-2 text-sm">إلغاء</button></div></div></div>;
+        })()}
 
         {/* Alert Banner */}
         {alertMsg && (

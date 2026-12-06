@@ -11,3 +11,13 @@ export function parseWeightInput(input: string, stockUnit: 'kg' | 'g'): number |
   if (!Number.isFinite(quantity) || quantity <= 0 || Math.abs(quantity * 1000 - Math.round(quantity * 1000)) > 1e-7) return null;
   return Math.round(quantity * 1000) / 1000;
 }
+
+// Quantities are stored with at most three decimal places throughout the POS.
+export function weightFromPrice(input: string, unitPrice: number): number | null {
+  const normalized = input.trim().replace(/[٠-٩]/g, c => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[۰-۹]/g, c => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٫,]/g, '.');
+  if (!/^\d+(?:\.\d+)?$/.test(normalized) || !Number.isFinite(unitPrice) || unitPrice <= 0) return null;
+  const amount = Number(normalized);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const quantity = Math.round(amount / unitPrice * 1000) / 1000;
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : null;
+}

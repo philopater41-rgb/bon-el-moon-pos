@@ -26,7 +26,7 @@ export async function GET() {
     getBarcodes(),
     prisma.modifier.findMany({ orderBy: { name: 'asc' } }),
     prisma.hall.findMany({ where: { name: { not: 'Terrace (Outdoor)' } }, include: { tables: { orderBy: { name: 'asc' } } }, orderBy: { name: 'asc' } }),
-    prisma.customer.findMany({ orderBy: { name: 'asc' } }),
+    prisma.customer.findMany({ orderBy: { name: 'asc' }, include: { itemPrices: { select: { itemId: true, price: true } } } }),
     prisma.discountReason.findMany({ orderBy: { reason: 'asc' } }),
     prisma.salesOrder.count({ where: { createdAt: { gte: startOfToday } } }),
     ]);

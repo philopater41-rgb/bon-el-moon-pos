@@ -42,6 +42,7 @@ model Item {
   orderItems  SalesOrderItem[]
   returnItems OrderReturnItem[]
   barcodeRecord ItemBarcode?
+  customerPrices CustomerItemPrice[]
 }
 
 model ItemBarcode {
@@ -173,6 +174,17 @@ model Customer {
   updatedAt    DateTime @updatedAt
   
   orders       SalesOrder[]
+  itemPrices   CustomerItemPrice[]
+}
+
+model CustomerItemPrice {
+  customerId String
+  itemId     String
+  price      Float
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  item       Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, itemId])
 }
 
 // Fixed Predefined Discount Reasons
@@ -286,6 +298,9 @@ model SalesOrderItem {
   unitPrice    Float
   totalPrice   Float
   comment      String?
+  customerPriceFixed Boolean @default(false)
+  invoiceDiscountRate Float?
+  itemDiscountRate Float @default(0)
   
   modifiers    SalesOrderItemModifier[]
 }

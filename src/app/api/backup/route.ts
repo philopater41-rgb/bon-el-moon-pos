@@ -28,6 +28,8 @@ export async function GET() {
       attendanceRecords,
       cashTransactions,
       creditPayments,
+      customerItemPrices,
+      itemBarcodes,
     ] = await Promise.all([
       prisma.user.findMany(),
       prisma.category.findMany(),
@@ -50,6 +52,8 @@ export async function GET() {
       prisma.attendanceRecord.findMany(),
       prisma.cashTransaction.findMany(),
       prisma.creditPayment.findMany(),
+      prisma.customerItemPrice.findMany(),
+      prisma.itemBarcode.findMany(),
     ]);
 
     const backupData = {
@@ -78,6 +82,8 @@ export async function GET() {
         attendanceRecords,
         cashTransactions,
         creditPayments,
+        customerItemPrices,
+        itemBarcodes,
       },
     };
 
