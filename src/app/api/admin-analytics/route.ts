@@ -113,6 +113,16 @@ export async function GET() {
       else if (order.paymentMethod === 'VODAFONE_CASH') paymentBreakdownToday.vodafoneCash += netTotal;
       else if (order.paymentMethod === 'CASH_OUT') paymentBreakdownToday.cashOut += netTotal;
     }
+    // Settlements are cash received today, not a second sale or a second profit.
+    const settlements = await prisma.creditPayment.findMany({ where: { OR: [{ shift: { openedAt: { gte: new Date(now.getTime() - 3 * 86400000) } } }, ...(activeShift ? [{ shiftId: activeShift.id }] : [])] }, include: { shift: { select: { openedAt: true } } } });
+    for (const payment of settlements) {
+      if (getBusinessDateStr(payment.shift.openedAt, false) !== todayStr && payment.shiftId !== activeShift?.id) continue;
+      const amount = payment.amountCents / 100;
+      if (payment.paymentMethod === 'CASH') paymentBreakdownToday.cash += amount;
+      else if (payment.paymentMethod === 'VISA') paymentBreakdownToday.visa += amount;
+      else if (payment.paymentMethod === 'INSTAPAY') paymentBreakdownToday.instapay += amount;
+      else if (payment.paymentMethod === 'VODAFONE_CASH') paymentBreakdownToday.vodafoneCash += amount;
+    }
 
     // 4. Discounts Breakdown (Today & Month)
     const todayDiscounts = todayOrders.reduce((sum, o) => sum + (o.discount || 0), 0);

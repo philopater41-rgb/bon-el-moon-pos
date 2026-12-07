@@ -57,7 +57,8 @@ export async function GET() {
       // Unit cost: recipe cost if defined, otherwise manual/direct item cost
       const totalUnitCost = totalRecipeCost > 0 ? totalRecipeCost : (item.cost || 0);
 
-      const tracked = item.recipe.find(r => r.rawMaterial.name.endsWith(itemStockMarker(item.id)))?.rawMaterial;
+      const trackedRecipe = item.recipe.find(r => r.rawMaterial.name.endsWith(itemStockMarker(item.id)));
+      const tracked = trackedRecipe?.rawMaterial;
       const matches = !item.recipe.length && items.filter(candidate => candidate.name === item.name).length === 1 ? legacyMaterials.filter(material => material.name === item.name) : [];
       const legacy = matches.length === 1 ? matches[0] : null;
       const profitPerUnit = item.price - totalUnitCost;
@@ -72,7 +73,7 @@ export async function GET() {
         id: item.id,
         name: item.name,
         barcode: barcodeMap?.get(item.id) || null,
-        stock: tracked ? { quantity: tracked.stockQty, unit: tracked.deductUnit, minimum: tracked.minStockLevel, materialId: tracked.id } : legacy ? { quantity: legacy.stockQty / 1000, unit: 'kg', minimum: legacy.minStockLevel / 1000, materialId: legacy.id, legacy: true } : null,
+        stock: tracked ? { quantity: tracked.stockQty, unit: tracked.deductUnit, minimum: tracked.minStockLevel, materialId: tracked.id, recipeOnly: hasIngredients } : legacy ? { quantity: legacy.stockQty / 1000, unit: 'kg', minimum: legacy.minStockLevel / 1000, materialId: legacy.id, legacy: true } : null,
         categoryId: item.categoryId,
         categoryName: item.category?.name || 'عام',
         price: item.price,

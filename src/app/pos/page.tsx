@@ -199,6 +199,7 @@ export default function POSPage() {
   const [discountVal, setDiscountVal] = useState('');
   const [discountMode, setDiscountMode] = useState<'percent' | 'amount'>('percent');
   const [discountReason, setDiscountReason] = useState('');
+  const [discountReasonSearch, setDiscountReasonSearch] = useState('');
 
   // Receipt print state
   const [showPrintModal, setShowPrintModal] = useState(false);
@@ -1564,7 +1565,7 @@ export default function POSPage() {
                           className="glass-panel-hover flex flex-col justify-between p-3.5 rounded-xl text-right bg-slate-900/40 border border-white/5 h-[95px] cursor-pointer hover:border-cyan-500/30"
                         >
                           <span className="font-semibold text-xs text-white line-clamp-2">{item.name}</span>
-                          {item.stock && <span className={`text-[10px] ${(item.stock.quantity <= 0 || item.stock.quantity < item.stock.minimum) ? "text-rose-400" : "text-gray-400"}`}>الرصيد عند آخر تحديث: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>}
+                          {item.stock && <span className={`text-[10px] ${(item.stock.quantity <= 0 || item.stock.quantity < item.stock.minimum) ? "text-rose-400" : "text-gray-400"}`}>{item.stock.recipeOnly ? 'المتاح حسب الخامات' : 'الرصيد عند آخر تحديث'}: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>}
                           <div className="flex items-center justify-between w-full mt-2 flex-row-reverse">
                             <span className="text-cyan-400 font-bold text-xs">EGP {item.price.toFixed(2)}</span>
                             <PlusCircle className="w-4 h-4 text-cyan-400/80" />
@@ -1691,12 +1692,12 @@ export default function POSPage() {
                       </div>
                     </div>
                     {item.customerFixedPrice && <span className="text-[10px] text-cyan-300">سعر ثابت للعميل — لا يطبق عليه خصم الفاتورة</span>}
-                    <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">خصم الصنف %
+                    <details><summary className="cursor-pointer text-[10px] text-amber-300">خصم الصنف {(item.discountRate || 0) > 0 ? `(${item.discountRate}%)` : ''}</summary><label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">خصم الصنف %
                       <input disabled={item.customerFixedPrice} type="number" min="0" max="100" step="any" value={item.discountRate || ''} onChange={e => handleItemDiscount(item.id, e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" placeholder="0" />
                     </label>
                     <label className="flex items-center justify-between gap-2 text-[10px] text-amber-300">أو خصم الصنف بالجنيه
                       <input disabled={item.customerFixedPrice} type="number" min="0" max={item.qty * item.unitPrice} step="1" value={Number(((item.qty * item.unitPrice * (item.discountRate || 0) / 100) || 0).toFixed(2))} onChange={e => { const gross = item.qty * item.unitPrice; const amount = Number(e.target.value); if (gross > 0 && Number.isInteger(amount) && amount >= 0 && amount <= gross) handleItemDiscount(item.id, String(amount / gross * 100)); }} className="w-20 bg-slate-900 border border-white/10 rounded-lg p-1 text-white" />
-                    </label>
+                    </label></details>
                   </div>
                 ))
               ) : (
@@ -1708,7 +1709,7 @@ export default function POSPage() {
             </div>
 
             {/* Pricing, Discounts & Payment Selection Section */}
-            <div className="p-3.5 border-t border-white/5 bg-[#0c0907] shrink-0 space-y-3">
+            <div className="p-2 border-t border-white/5 bg-[#0c0907] shrink-0 space-y-1.5">
               <div className="flex items-center gap-2 text-xs text-amber-300">
                 <label htmlFor="invoice-discount-mode">طريقة خصم الفاتورة</label>
                 <select id="invoice-discount-mode" value={discountMode} onChange={e => setDiscountMode(e.target.value as 'percent' | 'amount')} className="bg-slate-900 rounded p-1 text-white"><option value="percent">نسبة %</option><option value="amount">مبلغ جنيه</option></select>
@@ -1719,7 +1720,7 @@ export default function POSPage() {
               </label>}
               {/* Discount selection */}
               {selectedCustomerId ? (
-                <div className="p-2.5 bg-purple-500/10 border border-purple-500/20 rounded-xl flex items-center justify-between text-xs flex-row-reverse">
+                <div className="p-1 bg-purple-500/10 border border-purple-500/20 rounded-xl flex items-center justify-between text-xs flex-row-reverse">
                   <label className="text-purple-200 font-medium" htmlFor="customer-invoice-discount">خصم هذه الفاتورة %</label>
                   <input id="customer-invoice-discount" type="number" min="0" max="100" step="any" value={discountVal} onChange={(e) => handleDiscountChange(e.target.value)} className="w-20 bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-white text-right" />
                   <span className="font-mono text-purple-300">EGP {cart?.discount.toFixed(2) || '0.00'}</span>
@@ -1738,6 +1739,7 @@ export default function POSPage() {
                     />
                   </div>
                   <div className="col-span-8">
+                    <input aria-label="بحث أسباب الخصم" value={discountReasonSearch} onChange={e => setDiscountReasonSearch(e.target.value)} placeholder="بحث أسباب الخصم" className="mb-1 w-full bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-xs text-white" />
                     <select
                       value={discountReason}
                       onChange={(e) => {
@@ -1755,7 +1757,7 @@ export default function POSPage() {
                       className="w-full bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500 text-right"
                     >
                       <option value="">سبب الخصم...</option>
-                      {discountReasons.map((dr) => (
+                      {[...discountReasons].filter(dr => dr.reason === discountReason || dr.reason.toLocaleLowerCase('ar').includes(discountReasonSearch.trim().toLocaleLowerCase('ar'))).sort((a,b) => a.reason.localeCompare(b.reason, 'ar')).map((dr) => (
                         <option key={dr.id} value={dr.reason}>
                           {dr.reason} {dr.rate ? `(${dr.rate}%)` : ''}
                         </option>
@@ -1768,7 +1770,7 @@ export default function POSPage() {
               )}
 
               {/* Price Calculations */}
-              <div className="space-y-1 border-b border-white/5 pb-2.5">
+              <div className="space-y-0.5 border-b border-white/5 pb-1">
                 <div className="flex justify-between text-xs text-gray-400 flex-row-reverse">
                   <span>الإجمالي قبل الخصم</span>
                   <span>EGP {cart?.subtotal.toFixed(2) || '0.00'}</span>
@@ -1786,7 +1788,7 @@ export default function POSPage() {
               </div>
 
               {/* Payment Methods Grid */}
-              <div className="space-y-1.5">
+              <div className="space-y-0.5">
                 <label className="text-[10px] font-semibold tracking-wider text-gray-400 block text-right">
                   طريقة الدفع (المحددة تظهر بالفاتورة)
                 </label>

@@ -180,6 +180,7 @@ export async function POST(request: Request) {
               customerPriceFixed: item.customerPriceFixed === true,
               invoiceDiscountRate: item.invoiceDiscountRate ?? null,
               itemDiscountRate: item.itemDiscountRate ?? 0,
+              recipeOnlyAtSale: itemExists.recipe.some(recipe => !recipe.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) && recipe.quantity > 0),
               comment: item.comment?.trim() || null,
               modifiers: {
                 create: validModifiers,
@@ -221,7 +222,9 @@ export async function POST(request: Request) {
             const deductions = new Map<string, number>();
             const addDeduction = (id: string, quantity: number) => deductions.set(id, (deductions.get(id) || 0) + quantity);
             for (const item of order.items) {
-              for (const ing of itemsById.get(item.itemId)!.recipe) addDeduction(ing.rawMaterialId, ing.quantity * item.qty);
+              const recipe = itemsById.get(item.itemId)!.recipe;
+              const recipeOnly = recipe.some(ing => !ing.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) && ing.quantity > 0);
+              for (const ing of recipe) if (!recipeOnly || !ing.rawMaterial.name.endsWith(itemStockMarker(item.itemId))) addDeduction(ing.rawMaterialId, ing.quantity * item.qty);
               const legacy = legacyByItem.get(item.itemId);
               if (legacy) addDeduction(legacy.id, item.qty * 1000);
               for (const mod of item.modifiers || []) {

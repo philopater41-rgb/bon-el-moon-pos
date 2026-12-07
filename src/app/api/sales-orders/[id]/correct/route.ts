@@ -58,19 +58,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
       const discount = Math.round((subtotal - total) * 100) / 100;
       if (subtotal < 0 || total < 0 || discount < -0.001) throw new Error('قيمة الفاتورة بعد التصحيح غير صالحة');
-      const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacementUnitPrice, totalPrice: lineNet, comment: null, customerPriceFixed: Boolean(customerPrice), itemDiscountRate: customerPrice ? 0 : line.itemDiscountRate } });
+      const newRecipeOnly = replacement.recipe.some(ingredient => !ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id)) && ingredient.quantity > 0);
+      const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacementUnitPrice, totalPrice: lineNet, comment: null, customerPriceFixed: Boolean(customerPrice), itemDiscountRate: customerPrice ? 0 : line.itemDiscountRate, recipeOnlyAtSale: newRecipeOnly } });
       if (!updatedLine.count) throw new Error('تغير الصنف بالتزامن؛ أعد المحاولة');
       const claimed = await tx.salesOrder.updateMany({ where: { id, total: order.total, subtotal: order.subtotal, discount: order.discount, returnedAmount: 0, status: 'COMPLETED' }, data: { subtotal, discount, total } });
       if (!claimed.count) throw new Error('تغيرت الفاتورة بالتزامن؛ أعد فتحها');
       const changes = new Map<string, number>();
       const add = (materialId: string, delta: number) => changes.set(materialId, (changes.get(materialId) || 0) + delta);
-      for (const ingredient of oldIngredients) add(ingredient.rawMaterialId, ingredient.quantity * line.qty);
+      for (const ingredient of oldIngredients) if (!line.recipeOnlyAtSale || !ingredient.rawMaterial.name.endsWith(itemStockMarker(oldItemId))) add(ingredient.rawMaterialId, ingredient.quantity * line.qty);
       if (legacyOld) add(legacyOld.id, line.qty * 1000);
       for (const mod of line.modifiers) {
         const ingredients = await tx.recipeModifier.findMany({ where: { modifierId: mod.modifierId } });
         for (const ingredient of ingredients) add(ingredient.rawMaterialId, ingredient.quantity * line.qty);
       }
-      for (const ingredient of replacement.recipe) add(ingredient.rawMaterialId, -ingredient.quantity * line.qty);
+      for (const ingredient of replacement.recipe) if (!newRecipeOnly || !ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id))) add(ingredient.rawMaterialId, -ingredient.quantity * line.qty);
       if (legacyNew) add(legacyNew.id, -line.qty * 1000);
       for (const [materialId, delta] of [...changes].sort(([a], [b]) => a.localeCompare(b))) {
         if (delta >= 0) await tx.rawMaterial.update({ where: { id: materialId }, data: { stockQty: { increment: delta } } });

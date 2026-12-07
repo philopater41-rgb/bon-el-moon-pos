@@ -101,7 +101,7 @@ export async function GET(request: Request) {
       else end.setUTCMonth(end.getUTCMonth() + 1);
       // Include a UTC margin, then filter exactly in Cairo time below (including DST).
       const range = { gte: new Date(start.getTime() - 86400000), lt: new Date(end.getTime() + 86400000) };
-      const [allOrders, allReturns] = await Promise.all([
+      const [allOrders, allReturns, periodPayments] = await Promise.all([
         prisma.salesOrder.findMany({
           where: {
             status: { in: ['COMPLETED', 'REFUNDED'] },
@@ -119,6 +119,7 @@ export async function GET(request: Request) {
             },
             table: { select: { id: true, name: true } },
             customer: { select: { id: true, name: true, phone: true, type: true } },
+            creditPayments: { select: { amountCents: true, paymentMethod: true } },
             returns: { include: { items: { include: { item: { select: { name: true } } } } } },
             items: {
               include: {
@@ -155,6 +156,7 @@ export async function GET(request: Request) {
             createdAt: true,
           },
         }),
+        prisma.creditPayment.findMany({ where: { createdAt: range }, select: { createdAt: true, amountCents: true, paymentMethod: true } }),
       ]);
 
       const filteredOrders = allOrders.filter((order) => {
@@ -190,6 +192,9 @@ export async function GET(request: Request) {
         VODAFONE_CASH: 0,
         CASH_OUT: 0,
       };
+      for (const payment of periodPayments) {
+        if (getBusinessDateStr(payment.createdAt, !dateQuery) === period && paymentBreakdown[payment.paymentMethod] !== undefined) paymentBreakdown[payment.paymentMethod] += payment.amountCents / 100;
+      }
 
       filteredOrders.forEach((o) => {
         const net = salesRevenue(o);
@@ -226,7 +231,7 @@ export async function GET(request: Request) {
     }
 
     // Default: Aggregate all orders into Days & Months summaries with Profit & Returns
-    const [orders, allReturns] = await Promise.all([
+    const [orders, allReturns, creditPayments] = await Promise.all([
       prisma.salesOrder.findMany({
         where: {
           status: { in: ['COMPLETED', 'REFUNDED'] },
@@ -273,6 +278,7 @@ export async function GET(request: Request) {
           createdAt: true,
         },
       }),
+      prisma.creditPayment.findMany({ select: { createdAt: true, amountCents: true, paymentMethod: true } }),
     ]);
 
     const daysMap = new Map<
@@ -402,6 +408,19 @@ export async function GET(request: Request) {
       if (order.paymentMethod && monthObj.payments[order.paymentMethod] !== undefined) {
         monthObj.payments[order.paymentMethod] += tender;
       }
+    }
+
+    // Credit settlements are collected on the payment date, without another sale.
+    for (const payment of creditPayments) {
+      if (grandPayments[payment.paymentMethod] === undefined) continue;
+      const dayKey = getBusinessDateStr(payment.createdAt, false), monthKey = getBusinessDateStr(payment.createdAt, true);
+      const amount = payment.amountCents / 100;
+      grandPayments[payment.paymentMethod] += amount;
+      if (!daysMap.has(dayKey)) daysMap.set(dayKey, { date: dayKey, dayNameAr: formatArabicDay(payment.createdAt), rawDate: payment.createdAt, ordersCount: 0, totalSales: 0, totalDiscounts: 0, totalNet: 0, returnsAmount: 0, returnsCount: 0, cogs: 0, netProfit: 0, payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 } });
+      if (!monthsMap.has(monthKey)) monthsMap.set(monthKey, { month: monthKey, monthNameAr: formatArabicMonth(payment.createdAt), rawDate: payment.createdAt, daysSet: new Set<string>(), ordersCount: 0, totalSales: 0, totalDiscounts: 0, totalNet: 0, returnsAmount: 0, returnsCount: 0, cogs: 0, netProfit: 0, payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 } });
+      daysMap.get(dayKey)!.payments[payment.paymentMethod] += amount;
+      monthsMap.get(monthKey)!.payments[payment.paymentMethod] += amount;
+      monthsMap.get(monthKey)!.daysSet.add(dayKey);
     }
 
     // 2. Process Returns

@@ -151,8 +151,8 @@ export async function POST(request: Request) {
         for (const [lineId, qty] of requested) {
           const line = order.items.find(item => item.id === lineId)!;
           const itemId = line.itemId;
-          const ingredients = await tx.recipe.findMany({ where: { itemId } });
-          for (const ing of ingredients) await tx.rawMaterial.update({ where: { id: ing.rawMaterialId }, data: { stockQty: { increment: ing.quantity * qty } } });
+          const ingredients = await tx.recipe.findMany({ where: { itemId }, include: { rawMaterial: true } });
+          for (const ing of ingredients) if (!line.recipeOnlyAtSale || !ing.rawMaterial.name.endsWith(itemStockMarker(itemId))) await tx.rawMaterial.update({ where: { id: ing.rawMaterialId }, data: { stockQty: { increment: ing.quantity * qty } } });
           const legacy = await findLegacyWeight(tx, itemId, true);
           if (legacy) await tx.rawMaterial.update({ where: { id: legacy.id }, data: { stockQty: { increment: qty * 1000 } } });
           for (const modifier of line.modifiers) {

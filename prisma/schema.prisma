@@ -301,6 +301,7 @@ model SalesOrderItem {
   customerPriceFixed Boolean @default(false)
   invoiceDiscountRate Float?
   itemDiscountRate Float @default(0)
+  recipeOnlyAtSale Boolean?
   
   modifiers    SalesOrderItemModifier[]
 }

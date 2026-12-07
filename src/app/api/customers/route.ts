@@ -93,6 +93,8 @@ export async function PUT(request: Request) {
     if (!id) {
       return NextResponse.json({ error: 'Customer ID is required' }, { status: 400 });
     }
+    if (name !== undefined && (typeof name !== 'string' || !name.trim())) return NextResponse.json({ error: 'اسم العميل مطلوب' }, { status: 400 });
+    if (phone !== undefined && phone !== null && typeof phone !== 'string') return NextResponse.json({ error: 'رقم الهاتف غير صالح' }, { status: 400 });
     if (discountRate !== undefined && (discountRate === null || discountRate === '' || !Number.isFinite(Number(discountRate)) || Number(discountRate) < 0 || Number(discountRate) > 100)) {
       return NextResponse.json({ error: 'نسبة الخصم يجب أن تكون بين 0 و100' }, { status: 400 });
     }
@@ -111,6 +113,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({ success: true, customer: updated });
   } catch (error) {
     console.error('PUT customer error:', error);
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') return NextResponse.json({ error: 'رقم الهاتف مسجل مسبقاً لعميل آخر' }, { status: 409 });
     return NextResponse.json({ error: 'Failed to update customer' }, { status: 500 });
   }
 }

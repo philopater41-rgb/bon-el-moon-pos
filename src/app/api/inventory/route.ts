@@ -1,17 +1,30 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { findLegacyWeight } from '@/lib/legacy-weight';
+import { itemStockMarker } from '@/lib/item-stock';
 
 export async function GET() {
   try {
-    const rawMaterials = await prisma.rawMaterial.findMany({
+    const [rawMaterials, recipes] = await Promise.all([prisma.rawMaterial.findMany({
       where: { isActive: true },
       orderBy: { name: 'asc' },
-    });
+    }), prisma.recipe.findMany({ select: { itemId: true, rawMaterialId: true, quantity: true, rawMaterial: { select: { name: true } } } })]);
+
+    const compositeMarkers = new Set<string>();
+    const itemsWithIngredients = new Set(recipes.filter(recipe => recipe.quantity > 0 && !recipe.rawMaterial.name.endsWith(itemStockMarker(recipe.itemId))).map(recipe => recipe.itemId));
+    const usage = new Map<string, Set<string>>();
+    for (const recipe of recipes) if (recipe.quantity > 0) { const users = usage.get(recipe.rawMaterialId) || new Set<string>(); users.add(recipe.itemId); usage.set(recipe.rawMaterialId, users); }
+    for (const recipe of recipes) {
+      if (!recipe.rawMaterial.name.endsWith(itemStockMarker(recipe.itemId))) continue;
+      const hasIngredients = itemsWithIngredients.has(recipe.itemId);
+      const usedElsewhere = [...(usage.get(recipe.rawMaterialId) || [])].some(itemId => itemId !== recipe.itemId);
+      if (hasIngredients && !usedElsewhere) compositeMarkers.add(recipe.rawMaterialId);
+    }
 
     const materialsWithStatus = rawMaterials.map((mat) => ({
       ...mat,
-      isLowStock: (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel),
+      isCompositeMarker: compositeMarkers.has(mat.id),
+      isLowStock: !compositeMarkers.has(mat.id) && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel),
     }));
 
     return NextResponse.json({ rawMaterials: materialsWithStatus });

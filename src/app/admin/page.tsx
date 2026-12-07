@@ -38,7 +38,8 @@ interface OrderView {
   returnedAmount?: number; returnStatus?: string;
   returns?: Array<{ id: string; refundAmount: number; createdAt: string; items: Array<{ id: string; quantity: number; item: { name: string } }> }>;
   shift: { cashierName: string | null; user: { name: string } } | null;
-  customer: { name: string; phone?: string | null } | null; table: { name: string } | null;
+  customer: { id?: string; name: string; phone?: string | null } | null; table: { name: string } | null;
+  creditPayments?: Array<{ amountCents: number; paymentMethod: string }>;
   items: Array<{ id: string; qty: number; unitPrice: number; totalPrice: number; item: { name: string } | null;
     modifiers: Array<{ modifier: { name: string } | null }> }>;
 }
@@ -95,7 +96,7 @@ const usesKgStock = (mat: { purchaseUnit: string; deductUnit: string; conversion
 interface ProductCostItem {
   id: string;
   barcode?: string | null;
-  stock?: { quantity: number; unit: 'unit' | 'kg' | 'g'; minimum: number; materialId: string; legacy?: boolean } | null;
+  stock?: { quantity: number; unit: 'unit' | 'kg' | 'g'; minimum: number; materialId: string; legacy?: boolean; recipeOnly?: boolean } | null;
   name: string;
   categoryId?: string;
   categoryName: string;
@@ -191,6 +192,7 @@ export default function AdminPage() {
   // 3. Customers & Discounts State
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [discountReasonSearch, setDiscountReasonSearch] = useState('');
   const [customerGroup, setCustomerGroup] = useState<'ALL' | 'CUSTOMERS' | 'WHOLESALE'>('ALL');
   const [customerPrices, setCustomerPrices] = useState<Array<{ itemId: string; price: number; item: { name: string } }>>([]);
   const [customerPriceCatalog, setCustomerPriceCatalog] = useState<Array<{ id: string; name: string; category: { name: string } }>>([]);
@@ -215,7 +217,7 @@ export default function AdminPage() {
   // 5. Product Costs & Profitability State
   const [productCosts, setProductCosts] = useState<ProductCostItem[]>([]);
   const [productCostSearch, setProductCostSearch] = useState('');
-  const [itemSales, setItemSales] = useState<{ name: string; lines: Array<{ id: string; qty: number; unitPrice: number; totalPrice: number; modifiers: Array<{ modifier: { name: string } }>; order: { receiptNumber: string | null; createdAt: string; returnStatus: string; returnedAmount: number; customerName: string | null } }> } | null>(null);
+  const [itemSales, setItemSales] = useState<{ name: string; lines: Array<{ id: string; itemName: string; categoryName: string; qty: number; returnedQty: number | null; cost: number | null; profit: number | null; markup: number | null; order: { receiptNumber: string | null; createdAt: string; customerName: string | null } }> } | null>(null);
   const [productCostCategory, setProductCostCategory] = useState('');
   const filteredProductCosts = productCosts.filter(item => (!productCostCategory || item.categoryName === productCostCategory) && item.name.toLocaleLowerCase('ar').includes(productCostSearch.trim().toLocaleLowerCase('ar'))).sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'ar') || a.name.localeCompare(b.name, 'ar'));
   const filteredUnitCosts = filteredProductCosts.reduce((sum, item) => sum + item.unitCost, 0);
@@ -259,8 +261,8 @@ export default function AdminPage() {
   >([]);
 
   // 6. Inventory & Wastage State
-  const [rawMaterials, setRawMaterials] = useState<RawMaterial[]>([]);
-  const lowStockCount = rawMaterials.filter(material => material.stockQty <= 0 || material.stockQty < material.minStockLevel).length;
+  const [rawMaterials, setRawMaterials] = useState<Array<RawMaterial & { isCompositeMarker?: boolean }>>([]);
+  const lowStockCount = rawMaterials.filter(material => !material.isCompositeMarker && (material.stockQty <= 0 || material.stockQty < material.minStockLevel)).length;
   const [inventorySearch, setInventorySearch] = useState('');
   const [inventoryCategory, setInventoryCategory] = useState('');
   const [wastageLogs, setWastageLogs] = useState<WastageSummary[]>([]);
@@ -717,6 +719,19 @@ export default function AdminPage() {
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تعديل الفئة'); }
   };
 
+  const handleEditCustomerDetails = async (customer: CustomerSummary) => {
+    const name = window.prompt('اسم العميل:', customer.name);
+    if (name === null) return;
+    if (!name.trim()) { triggerAlert('error', 'اسم العميل مطلوب'); return; }
+    const phone = window.prompt('رقم الهاتف:', customer.phone || '');
+    if (phone === null) return;
+    try {
+      const response = await fetch('/api/customers', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: customer.id, name: name.trim(), phone: phone.trim() }) });
+      if (!response.ok) { const data = await response.json(); throw new Error(data.error || 'تعذر تعديل بيانات العميل'); }
+      await fetchCustomersAndReasons(); triggerAlert('success', 'تم تعديل بيانات العميل');
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تعديل البيانات'); }
+  };
+
   const handleEditCustomerNotes = async (customer: CustomerSummary) => {
     const notes = window.prompt(`ملاحظات داخلية عن ${customer.name} (لا تظهر في الفاتورة):`, customer.notes || '');
     if (notes === null) return;
@@ -765,7 +780,6 @@ export default function AdminPage() {
   };
 
   const handleCreditPayment = async (orderId: string, outstandingCents: number) => {
-    if (!customerHistory) return;
     const existing = localStorage.getItem('bon_pending_credit_payment');
     let payload: { id: string; orderId: string; shiftId: string; amountCents: number; paymentMethod: string };
     if (existing) {
@@ -795,8 +809,10 @@ export default function AdminPage() {
       if (!response.ok && data.definitive) { localStorage.removeItem('bon_pending_credit_payment'); triggerAlert('error', data.error || 'تعذر تسجيل السداد'); return; }
       if (!response.ok) throw new Error('تعذر التأكد');
       localStorage.removeItem('bon_pending_credit_payment');
-      const customer = customers.find(c => c.id === customerHistory.id);
+      const customer = customers.find(c => c.id === customerHistory?.id);
       if (customer) await openCustomerHistory(customer);
+      if (selectedPeriod) await openPeriodOrders(selectedPeriod.type, selectedPeriod.key, selectedPeriod.title);
+      void fetchAnalytics();
       triggerAlert('success', 'تم تسجيل السداد');
     } catch { triggerAlert('error', 'تعذر التأكد من السداد. أعد التحقق من نفس الفاتورة قبل تسجيل سداد آخر.'); }
   };
@@ -1483,8 +1499,8 @@ export default function AdminPage() {
               )}
 
               <div className="w-full text-right rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 text-amber-200">
-                <button type="button" onClick={() => setActiveTab('inventory')} className="text-right font-bold">تنبيه النواقص: {loadingInventory ? 'جاري التحميل...' : `${rawMaterials.filter(mat => (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).length} أصناف وخامات`} — عرض المخزون</button>
-                {!loadingInventory && rawMaterials.filter(mat => (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).length === 0 ? <p className="text-xs mt-2">لا توجد أصناف أو خامات تحت حد التنبيه.</p> : <ul className="grid gap-1 mt-2 text-xs sm:grid-cols-2 lg:grid-cols-3">{rawMaterials.filter(mat => (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(mat => <li key={mat.id} className="rounded-lg bg-black/20 p-2"><span>{mat.name.replace(/\s*\[product-stock:[^\]]+\]$/, '')}</span><span className="block mt-1">المتاح: {usesKgStock(mat) ? mat.stockQty / 1000 : mat.stockQty} {usesKgStock(mat) ? 'كجم' : ({ unit: 'قطعة', kg: 'كجم', g: 'جرام' } as Record<string, string>)[mat.deductUnit] || mat.deductUnit} — حد التنبيه: {mat.minStockLevel}</span></li>)}</ul>}
+                <button type="button" onClick={() => setActiveTab('inventory')} className="text-right font-bold">تنبيه النواقص: {loadingInventory ? 'جاري التحميل...' : `${rawMaterials.filter(mat => !mat.isCompositeMarker && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).length} أصناف وخامات`} — عرض المخزون</button>
+                {!loadingInventory && rawMaterials.filter(mat => !mat.isCompositeMarker && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).length === 0 ? <p className="text-xs mt-2">لا توجد أصناف أو خامات تحت حد التنبيه.</p> : <ul className="grid gap-1 mt-2 text-xs sm:grid-cols-2 lg:grid-cols-3">{rawMaterials.filter(mat => !mat.isCompositeMarker && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(mat => <li key={mat.id} className="rounded-lg bg-black/20 p-2"><span>{mat.name.replace(/\s*\[product-stock:[^\]]+\]$/, '')}</span><span className="block mt-1">المتاح: {usesKgStock(mat) ? mat.stockQty / 1000 : mat.stockQty} {usesKgStock(mat) ? 'كجم' : ({ unit: 'قطعة', kg: 'كجم', g: 'جرام' } as Record<string, string>)[mat.deductUnit] || mat.deductUnit} — حد التنبيه: {mat.minStockLevel}</span></li>)}</ul>}
               </div>
               {/* Top Financial KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2288,9 +2304,9 @@ export default function AdminPage() {
                 <h4 className="text-xs font-bold text-white">العملاء المسجلون</h4>
                 <input aria-label="بحث العملاء" value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="بحث باسم العميل أو الهاتف" className="w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white" />
                 <select aria-label="فلتر نوع العملاء" value={customerGroup} onChange={e => setCustomerGroup(e.target.value as 'ALL' | 'CUSTOMERS' | 'WHOLESALE')} className="w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white"><option value="ALL">كل العملاء</option><option value="CUSTOMERS">عملاء</option><option value="WHOLESALE">جملة</option></select>
-                <div className="overflow-x-auto rounded-xl border border-white/5">
+                <div className="max-h-[65vh] overflow-auto rounded-xl border border-white/5">
                   <table className="w-full text-right text-xs">
-                    <thead className="bg-slate-900/80 text-gray-400 border-b border-white/5">
+                    <thead className="sticky top-0 z-10 bg-slate-900 text-gray-400 border-b border-white/5">
                       <tr>
                         <th className="p-3">اسم العميل</th>
                         <th className="p-3">فئة العميل</th>
@@ -2337,6 +2353,7 @@ export default function AdminPage() {
                             <td className="p-3 font-mono text-rose-400">EGP {c.totalDiscountReceived?.toFixed(2) || '0.00'}</td>
                             <td className="p-3 text-center">
                               <button type="button" onClick={() => void openCustomerHistory(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">المسحوبات والمرتجعات</button>
+                              <button type="button" onClick={() => void handleEditCustomerDetails(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">تعديل البيانات</button>
                               <button type="button" onClick={() => void handleEditCustomerType(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">تعديل الفئة</button>
                               <button type="button" onClick={() => void handleEditCustomerNotes(c)} className="p-1.5 text-cyan-300 hover:bg-white/10 rounded-lg">{c.notes ? 'عرض وتعديل الملاحظات' : 'إضافة ملاحظات'}</button>
                               <button type="button" onClick={() => handleEditCustomerDiscount(c)} className="p-1.5 text-amber-400 hover:bg-white/10 rounded-lg" title="تعديل نسبة الخصم" aria-label={`تعديل نسبة خصم ${c.name}`}>تعديل الخصم</button>
@@ -2388,7 +2405,8 @@ export default function AdminPage() {
                 </form>
 
                 <div className="flex flex-wrap gap-2 pt-2">
-                  {discountReasons.map((dr) => (
+                  <input aria-label="بحث أسباب الخصم" value={discountReasonSearch} onChange={e => setDiscountReasonSearch(e.target.value)} placeholder="بحث في أسباب الخصم" className="w-full bg-slate-900 rounded-lg p-2 text-white" />
+                  {[...discountReasons].filter(dr => dr.reason.toLocaleLowerCase('ar').includes(discountReasonSearch.trim().toLocaleLowerCase('ar'))).sort((a,b) => a.reason.localeCompare(b.reason, 'ar')).map((dr) => (
                     <div key={dr.id} className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white group hover:border-white/20">
                       <span>{dr.reason}</span>
                       {dr.rate && <span className="text-amber-400 font-bold">({dr.rate}%)</span>}
@@ -2675,8 +2693,8 @@ export default function AdminPage() {
                             <td className="p-3 text-gray-400">{usesKgStock(mat) ? mat.minStockLevel / 1000 : mat.minStockLevel} {usesKgStock(mat) ? 'كجم' : mat.deductUnit}</td>
                             <td className="p-3 font-mono text-amber-300">EGP {mat.costPerPurchaseUnit?.toFixed(2) || '0.00'} / {mat.purchaseUnit}</td>
                             <td className="p-3">
-                              <span className={`px-2 py-0.5 rounded text-[10px] ${(mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel) ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'}`}>
-                                {(mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel) ? 'ناقص' : 'آمن'}
+                              <span className={`px-2 py-0.5 rounded text-[10px] ${mat.isCompositeMarker ? 'bg-slate-500/10 text-gray-400' : (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel) ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'}`}>
+                                {mat.isCompositeMarker ? 'رصيد مستقل غير مستخدم' : (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel) ? 'ناقص' : 'آمن'}
                               </span>
                             </td>
                             <td className="p-3 text-center">
@@ -3889,7 +3907,8 @@ export default function AdminPage() {
 
                 <div className="rounded-xl border border-amber-500/30 bg-slate-900/60 p-3 space-y-2">
                   <p className="text-sm font-bold text-amber-300">رصيد الصنف (اختياري)</p>
-                  <p className="text-xs text-gray-300">{selectedItemToEdit?.stock?.legacy ? "الرصيد مرتبط بخامة موجودة؛ عدّله من شاشة المخزون. الاسم ثابت للحفاظ على الربط." : "اترك الكمية فارغة لو الرصيد غير معروف. لو أضفت وصفة، البيع يخصم من رصيد المنتج وخامات الوصفة معًا."}</p>
+                  <p className="text-xs text-gray-300">{selectedItemToEdit?.stock?.legacy ? "الرصيد مرتبط بخامة موجودة؛ عدّله من شاشة المخزون. الاسم ثابت للحفاظ على الربط." : "الصنف الذي له وصفة يُحسب المتاح منه ويُخصم من خاماته فقط؛ الصنف الجاهز بدون وصفة يُخصم من رصيده."}</p>
+                  {selectedItemToEdit?.stock?.recipeOnly && <p className="text-xs text-amber-300">الرصيد المستقل محفوظ للمراجعة ولا يُخصم عند بيع هذا الصنف المركب.</p>}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="text-xs text-gray-300">الكمية المتاحة<input aria-label="الكمية المتاحة" type="number" min="0" disabled={Boolean(selectedItemToEdit?.stock?.legacy)} step={editStockUnit === 'unit' ? '1' : 'any'} value={editStockQty} onChange={e => setEditStockQty(e.target.value)} placeholder="غير مسجل" className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label>
                     <label className="text-xs text-gray-300">الوحدة<select aria-label="وحدة المخزون" value={editStockUnit} onChange={e => setEditStockUnit(e.target.value as 'unit' | 'kg' | 'g')} disabled={Boolean(selectedItemToEdit?.stock)} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white"><option value="unit">قطعة</option><option value="kg">كيلوجرام</option><option value="g">جرام</option></select></label>
@@ -4258,7 +4277,7 @@ export default function AdminPage() {
         </div>
       )}
 
-      {itemSales && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setItemSales(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مبيعات {itemSales.name} من الأحدث للأقدم</h3><button onClick={() => setItemSales(null)}>إغلاق</button></div>{itemSales.lines.length === 0 && <p>لا توجد مبيعات مسجلة.</p>}{itemSales.lines.map(line => <div key={line.id} className="rounded-lg border border-white/10 p-3 text-xs">{new Date(line.order.createdAt).toLocaleString('ar-EG')} — {line.order.receiptNumber || 'فاتورة'} — {line.order.customerName || 'عميل غير مسجل'} — الكمية {line.qty} — سعر الوحدة {line.unitPrice.toFixed(2)} ج — قيمة السطر {line.totalPrice.toFixed(2)} ج {line.modifiers.length ? `— إضافات: ${line.modifiers.map(mod => mod.modifier.name).join('، ')}` : ''} {line.order.returnStatus !== 'NONE' ? '— الفاتورة بها مرتجع' : ''}</div>)}</div></div>}
+      {itemSales && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setItemSales(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-6xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مبيعات {itemSales.name} من الأحدث للأقدم</h3><button onClick={() => setItemSales(null)}>إغلاق</button></div><p className="text-xs text-amber-300">التكلفة والربح تقدير بالتكلفة الحالية للخامات؛ لا تتوفر تكلفة تاريخية محفوظة، ولا تشمل تكلفة الإضافات.</p><div className="overflow-x-auto"><table className="w-full text-xs text-right"><thead><tr>{['التاريخ والوقت','العميل','الصنف','القسم','الكمية المباعة','التكلفة','الربح','الربح على التكلفة %'].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{itemSales.lines.map(line => <tr key={line.id} className="border-t border-white/10"><td className="p-2">{new Date(line.order.createdAt).toLocaleString('ar-EG')}</td><td className="p-2">{line.order.customerName || 'عميل غير مسجل'}</td><td className="p-2">{line.itemName}</td><td className="p-2">{line.categoryName}</td><td className="p-2">{line.qty}{line.returnedQty === null ? ' — مرتجع يحتاج مراجعة' : line.returnedQty > 0 ? ` — مرتجع ${line.returnedQty}` : ''}</td><td className="p-2">{line.cost === null ? '—' : line.cost.toFixed(2)}</td><td className="p-2">{line.profit === null ? '—' : line.profit.toFixed(2)}</td><td className="p-2">{line.markup === null ? '—' : `${line.markup.toFixed(1)}%`}</td></tr>)}</tbody></table></div>{itemSales.lines.length === 0 && <p>لا توجد مبيعات مسجلة.</p>}</div></div>}
 
       {customerHistory && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setCustomerHistory(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مسحوبات ومرتجعات {customerHistory.name}</h3><button onClick={() => setCustomerHistory(null)}>إغلاق</button></div>
         <section className="rounded-lg border border-cyan-500/30 p-3 space-y-2 text-xs"><h4 className="font-bold">أسعار ثابتة خاصة بالعميل</h4><p>السعر الثابت نهائي للصنف ولا يطبق عليه خصم الفاتورة. الإضافات تحسب بسعرها.</p><form onSubmit={saveCustomerPrice} className="space-y-2"><input aria-label="بحث الأصناف للسعر الثابت" value={customerPriceSearch} onChange={e => setCustomerPriceSearch(e.target.value)} placeholder="ابحث عن الصنف" className="w-full bg-slate-900 rounded p-2" /><select aria-label="الصنف للسعر الثابت" required value={customerPriceItem} onChange={e => setCustomerPriceItem(e.target.value)} className="w-full bg-slate-900 rounded p-2"><option value="">اختر الصنف</option>{customerPriceCatalog.filter(item => `${item.name} ${item.category.name}`.toLocaleLowerCase('ar').includes(customerPriceSearch.trim().toLocaleLowerCase('ar'))).map(item => <option key={item.id} value={item.id}>{item.name} — {item.category.name}</option>)}</select><input aria-label="السعر الثابت" required type="number" min="0" step="0.01" value={customerPriceValue} onChange={e => setCustomerPriceValue(e.target.value)} placeholder="السعر بالجنيه" className="w-full bg-slate-900 rounded p-2" /><button type="submit" className="text-cyan-300 underline">حفظ السعر</button></form>{customerPrices.map(price => <p key={price.itemId}>{price.item.name}: {price.price.toFixed(2)} ج <button type="button" onClick={() => { setCustomerPriceItem(price.itemId); setCustomerPriceValue(String(price.price)); }} className="text-amber-300 underline">تعديل</button> <button type="button" onClick={() => void removeCustomerPrice(price.itemId)} className="text-rose-300 underline">إلغاء</button></p>)}</section>
@@ -4486,6 +4505,7 @@ export default function AdminPage() {
                   <option value="INSTAPAY">إنستا باي (InstaPay)</option>
                   <option value="VODAFONE_CASH">فودافون كاش</option>
                   <option value="CASH_OUT">سحب كاش بالفيزا</option>
+                  <option value="DEFERRED">آجل</option>
                 </select>
                 <span className="text-xs text-gray-400 mr-2">
                   المعروض: {filteredPeriodOrders.length}
@@ -4567,7 +4587,7 @@ export default function AdminPage() {
                             )}
                           </td>
                           <td className="p-3">
-                            {order.paymentMethod === 'DEFERRED' && <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px] font-bold">آجل</span>}
+                            {order.paymentMethod === 'DEFERRED' && (() => { const outstanding = Math.max(0, Math.round((order.total - (order.returnedAmount || 0)) * 100) - (order.creditPayments || []).reduce((sum,payment) => sum + payment.amountCents, 0)); const methods = [...new Set((order.creditPayments || []).filter(payment => payment.amountCents > 0).map(payment => ({ CASH: 'كاش', VISA: 'فيزا', INSTAPAY: 'إنستا باي', VODAFONE_CASH: 'فودافون كاش' } as Record<string, string>)[payment.paymentMethod] || payment.paymentMethod))]; return <div><span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 text-[10px] font-bold">{outstanding ? `آجل: ${(outstanding / 100).toFixed(2)} ج` : 'آجل مسدد'}</span>{methods.length > 0 && <span className="block text-emerald-300">سداد: {methods.join('، ')}</span>}{outstanding > 0 && <button type="button" onClick={() => void handleCreditPayment(order.id, outstanding)} className="block mt-1 text-cyan-300 underline">تسجيل السداد</button>}</div>; })()}
                             {order.paymentMethod === 'CASH' && (
                               <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-[10px] font-bold">
                                 💵 نقدي
@@ -4596,11 +4616,13 @@ export default function AdminPage() {
                           </td>
                           <td className="p-3 text-gray-300 max-w-xs truncate" title={itemsSummary}>
                             {itemsSummary || '—'}
+                            {(order.returnedAmount || 0) > 0 && <span className="block text-rose-400 font-bold">مرتجع: {order.returns?.flatMap(ret => ret.items).map(item => `${item.item.name} × ${item.quantity}`).join('، ') || 'راجع تفاصيل الفاتورة'}</span>}
                           </td>
                           <td className="p-3 font-mono">
                             <span className="font-bold text-emerald-400 text-sm block">
                               EGP {Number(order.total).toFixed(2)}
                             </span>
+                            {(order.returnedAmount || 0) > 0 && <span className="block text-rose-400">مرتجع {Number(order.returnedAmount).toFixed(2)} — الصافي {(order.total - (order.returnedAmount || 0)).toFixed(2)} ج</span>}
                             {order.discount > 0 && (
                               <span className="text-[10px] text-amber-400 block">
                                 خصم: EGP {Number(order.discount).toFixed(2)}
