@@ -58,6 +58,8 @@ interface ReturnableOrder {
   paymentMethod: PaymentMethodType;
   shiftId: string;
   customerId?: string | null;
+  customerName?: string | null;
+  customer?: { name: string } | null;
   items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; customerPriceFixed?: boolean; invoiceDiscountRate?: number | null; itemDiscountRate?: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
   returns: Array<{ items: Array<{ id: string; itemId: string; quantity: number }> }>;
   creditPayments: Array<{ amountCents: number }>;
@@ -170,6 +172,12 @@ export default function POSPage() {
   // Returns / Refund Modal
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [returnSearchQuery, setReturnSearchQuery] = useState('');
+  const [returnSearchDate, setReturnSearchDate] = useState('');
+  const [returnAppliedSearch, setReturnAppliedSearch] = useState({ query: '', date: '' });
+  const [returnNextCursor, setReturnNextCursor] = useState<string | null>(null);
+  const [loadingReturnOrders, setLoadingReturnOrders] = useState(false);
+  const [returnOrdersError, setReturnOrdersError] = useState('');
+  const returnRequestId = useRef(0);
   const [recentCompletedOrders, setRecentCompletedOrders] = useState<ReturnableOrder[]>([]);
   const [selectedReturnOrder, setSelectedReturnOrder] = useState<ReturnableOrder | null>(null);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
@@ -950,24 +958,38 @@ export default function POSPage() {
   };
 
   // Returns / Refund Handler
+  const loadReturnOrders = async (query: string, date: string, cursor?: string) => {
+    const requestId = ++returnRequestId.current;
+    setLoadingReturnOrders(true); setReturnOrdersError('');
+    if (!cursor) { setRecentCompletedOrders([]); setReturnNextCursor(null); setReturnAppliedSearch({ query, date }); }
+    try {
+      const params = new URLSearchParams();
+      if (query.trim()) params.set('q', query.trim());
+      if (date) params.set('date', date);
+      if (cursor) params.set('cursor', cursor);
+      const response = await fetch(`/api/returnable-orders?${params}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر تحميل الفواتير');
+      if (requestId !== returnRequestId.current) return;
+      setRecentCompletedOrders(previous => cursor ? [...previous, ...(data.orders || [])] : (data.orders || []));
+      setReturnNextCursor(data.nextCursor || null);
+    } catch (error) {
+      if (requestId === returnRequestId.current) setReturnOrdersError(error instanceof Error ? error.message : 'تعذر تحميل الفواتير');
+    } finally { if (requestId === returnRequestId.current) setLoadingReturnOrders(false); }
+  };
+
   const openReturnModal = async () => {
     setShowReturnModal(true);
     setSelectedReturnOrder(null);
     setReturnQuantities({});
     setCorrectionLineId(''); setReplacementItemId('');
-    try {
-      const res = await fetch('/api/sales-orders?take=20');
-      if (res.ok) {
-        const data = await res.json();
-        setRecentCompletedOrders(data.orders || []);
-      }
-    } catch (e) {
-      console.error('Failed to load recent orders for returns:', e);
-    }
+    setReturnSearchQuery(''); setReturnSearchDate('');
+    await loadReturnOrders('', '');
   };
 
   const handleProcessReturn = async () => {
-    if (!selectedReturnOrder || !activeShift) return;
+    if (!selectedReturnOrder) return;
+    if (!activeShift) { triggerAlert('error', 'افتح وردية حالية أولاً لإتمام المرتجع'); return; }
     let previous: Map<string, number>;
     try { previous = returnedByLine(selectedReturnOrder.items, selectedReturnOrder.returns.flatMap(ret => ret.items)); }
     catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تحديد سطور المرتجع'); return; }
@@ -1980,25 +2002,25 @@ export default function POSPage() {
                 <RotateCcw className="w-5 h-5 text-rose-400" />
                 <span>إرجاع فاتورة / مرتجع مبيعات</span>
               </h3>
-              <p className="text-xs text-gray-400 mb-4">اختر الفاتورة المراد إرجاعها أو ابحث برقم الإيصال</p>
+              <p className="text-xs text-gray-400 mb-4">ابحث في فواتير كل الأيام برقم الإيصال أو العميل أو الصنف، أو اختر تاريخ الفاتورة.</p>
 
               {!selectedReturnOrder ? (
                 <div className="space-y-3">
-                  <div className="relative">
+                  <form className="space-y-2" onSubmit={e => { e.preventDefault(); void loadReturnOrders(returnSearchQuery, returnSearchDate); }}><div className="relative">
                     <Search className="w-4 h-4 text-gray-400 absolute right-3 top-2.5" />
                     <input
                       type="text"
                       value={returnSearchQuery}
                       onChange={(e) => setReturnSearchQuery(e.target.value)}
                       className="w-full bg-slate-900 border border-white/10 rounded-xl pr-9 pl-4 py-2 text-xs text-white text-right"
-                      placeholder="ابحث برقم الإيصال (مثال: BON-...)..."
+                      placeholder="رقم الإيصال أو اسم العميل أو الصنف"
                     />
-                  </div>
+                  </div><div className="flex gap-2"><label className="text-xs text-gray-300 flex-1">تاريخ الفاتورة<input aria-label="تاريخ الفاتورة" type="date" value={returnSearchDate} onChange={e => setReturnSearchDate(e.target.value)} className="block w-full bg-slate-900 border border-white/10 rounded-lg p-2 text-white" /></label><button type="submit" disabled={loadingReturnOrders} className="self-end rounded-lg bg-cyan-700 px-4 py-2 text-xs text-white disabled:opacity-50">بحث</button><button type="button" onClick={() => { setReturnSearchQuery(''); setReturnSearchDate(''); void loadReturnOrders('', ''); }} className="self-end rounded-lg bg-white/10 px-3 py-2 text-xs text-white">كل الأيام</button></div></form>
+                  {returnOrdersError && <p role="alert" className="text-xs text-rose-400">{returnOrdersError}</p>}
+                  {!loadingReturnOrders && !returnOrdersError && recentCompletedOrders.length === 0 && <p className="text-xs text-gray-400">لا توجد فواتير متاحة للمرتجع مطابقة للبحث.</p>}
 
                   <div className="space-y-2 max-h-[300px] overflow-y-auto">
-                    {recentCompletedOrders
-                      .filter((o) => !returnSearchQuery || o.receiptNumber?.includes(returnSearchQuery))
-                      .map((ord) => (
+                    {recentCompletedOrders.map((ord) => (
                         <div
                           key={ord.id}
                           onClick={() => { setReturnQuantities({}); setSelectedReturnOrder(ord); }}
@@ -2006,12 +2028,14 @@ export default function POSPage() {
                         >
                           <div className="text-right">
                             <span className="font-bold text-xs text-white">{ord.receiptNumber}</span>
-                            <span className="text-[10px] text-gray-400 block">{new Date(ord.createdAt).toLocaleTimeString()} - {getPaymentMethodArabic(ord.paymentMethod)}</span>
+                            <span className="text-[10px] text-gray-400 block">{new Date(ord.createdAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })} - {getPaymentMethodArabic(ord.paymentMethod)} {ord.customer?.name || ord.customerName ? `— ${ord.customer?.name || ord.customerName}` : ''}</span>
                           </div>
                           <span className="text-cyan-400 font-bold text-xs">EGP {ord.total.toFixed(2)}</span>
                         </div>
                       ))}
                   </div>
+                  {returnNextCursor && <button type="button" disabled={loadingReturnOrders} onClick={() => void loadReturnOrders(returnAppliedSearch.query, returnAppliedSearch.date, returnNextCursor)} className="w-full rounded-lg border border-cyan-500/40 p-2 text-xs text-cyan-300 disabled:opacity-50">عرض فواتير أقدم</button>}
+                  {loadingReturnOrders && <p className="text-xs text-gray-400">جاري تحميل الفواتير...</p>}
                 </div>
               ) : (
                 <div className="space-y-4">
