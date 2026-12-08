@@ -19,7 +19,7 @@ export async function GET(request: Request) {
       const revenue = netQty === null ? null : (sumLines > 0 ? line.totalPrice * netQty / line.qty * line.order.total / sumLines : 0);
       const cost = netQty === null ? null : unitCost * netQty;
       const profit = revenue === null || cost === null ? null : revenue - cost;
-      return { id: line.id, itemName: line.item.name, categoryName: line.item.category.name, qty: line.qty, returnedQty, cost, profit, markup: cost && profit !== null ? profit / cost * 100 : null, order: { createdAt: line.order.createdAt, customerName: line.order.customerName, receiptNumber: line.order.receiptNumber } };
+      return { id: line.id, itemName: line.item.name, categoryName: line.item.category.name, qty: line.qty, unitPrice: line.unitPrice, returnedQty, cost, profit, markup: cost && profit !== null ? profit / cost * 100 : null, order: { createdAt: line.order.createdAt, customerName: line.order.customerName, receiptNumber: line.order.receiptNumber } };
     });
     return NextResponse.json({ lines: result });
   } catch (error) { console.error('Item sales error:', error); return NextResponse.json({ error: 'تعذر تحميل مبيعات الصنف' }, { status: 500 }); }
