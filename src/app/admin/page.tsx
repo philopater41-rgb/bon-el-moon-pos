@@ -253,6 +253,7 @@ export default function AdminPage() {
   const [editStockMode, setEditStockMode] = useState('RECIPE');
   const preparationPending = useRef<{ id: string; itemId: string; quantity: number } | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [preparationQuantity, setPreparationQuantity] = useState('');
   const [editStockUnit, setEditStockUnit] = useState<'unit' | 'kg' | 'g'>('unit');
   const [editStockMin, setEditStockMin] = useState('0');
   const [editItemCategory, setEditItemCategory] = useState('');
@@ -1109,6 +1110,7 @@ export default function AdminPage() {
   // Menu Items: Open Edit Modal
   const openEditItemModal = (item: ProductCostItem) => {
     setSelectedItemToEdit(item);
+    setPreparationQuantity('');
     setEditItemId(item.id);
     setEditItemName(item.name);
     setEditItemBarcode(item.barcode || '');
@@ -1145,8 +1147,7 @@ export default function AdminPage() {
       try { const saved = localStorage.getItem('bon-preparation-pending'); if (saved) { pending = JSON.parse(saved); preparationPending.current = pending; } } catch { triggerAlert('error', 'تعذر قراءة عملية التحضير السابقة؛ راجع سجل التحضير قبل المتابعة'); return; }
     }
     if (pending && pending.itemId !== selectedItemToEdit.id) { triggerAlert('error', 'تحقق أولاً من عملية التحضير السابقة بإعادة المحاولة لنفس الصنف'); return; }
-    const entered = pending ? String(pending.quantity) : window.prompt('كمية الصنف المحضّرة؟ ستستخدم الوصفة المحفوظة وتخصم الخامات وتضاف الكمية إلى الرصيد الجاهز.');
-    if (entered === null) return;
+    const entered = pending ? String(pending.quantity) : preparationQuantity;
     const quantity = Number(entered);
     if (!Number.isFinite(quantity) || quantity <= 0) { triggerAlert('error', 'أدخل كمية تحضير صحيحة'); return; }
     const operation = pending || { id: crypto.randomUUID(), itemId: selectedItemToEdit.id, quantity };
@@ -1157,7 +1158,7 @@ export default function AdminPage() {
       const response = await fetch('/api/preparations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(operation) });
       const data = await response.json();
       if (!response.ok) { if (response.status < 500) { preparationPending.current = null; localStorage.removeItem('bon-preparation-pending'); } throw new Error(data.error || 'تعذر التحضير'); }
-      preparationPending.current = null; localStorage.removeItem('bon-preparation-pending');
+      preparationPending.current = null; localStorage.removeItem('bon-preparation-pending'); setPreparationQuantity('');
       triggerAlert('success', 'تم تسجيل التحضير وخصم الخامات');
       setShowEditItemModal(false); setSelectedItemToEdit(null);
       void fetchProductCosts(); void fetchInventory();
@@ -3942,7 +3943,7 @@ export default function AdminPage() {
                   <p className="text-sm font-bold text-amber-300">رصيد الصنف (اختياري)</p>
                   <label className="block text-xs text-gray-200">طريقة المخزون<select value={editStockMode} onChange={e => setEditStockMode(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2"><option value="RECIPE">خصم من مكونات الوصفة وقت البيع</option><option value="PREPARED">رصيد محضّر: خصم الخامات وقت التحضير</option></select></label>
                   <p className="text-xs text-amber-300">تغيير الطريقة لا يعدّل الكميات السابقة. راجع الرصيد الفعلي أولاً.</p>
-                  {selectedItemToEdit?.stockMode === 'PREPARED' && <button type="button" disabled={preparing} onClick={() => void prepareItem()} className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs text-emerald-300 disabled:opacity-50">{preparing ? 'جاري تسجيل التحضير...' : 'تسجيل تحضير كمية جديدة'}</button>}
+                  {selectedItemToEdit?.stockMode === 'PREPARED' && <div className="flex flex-wrap items-end gap-2"><label className="text-xs text-gray-200">كمية التحضير ({editStockUnit === 'kg' ? 'كجم' : editStockUnit === 'g' ? 'جرام' : 'قطعة'})<input aria-label="كمية التحضير" type="number" min="0" step="any" value={preparationQuantity} onChange={e => setPreparationQuantity(e.target.value)} className="block mt-1 w-32 rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label><button type="button" disabled={preparing} onClick={() => void prepareItem()} className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs text-emerald-300 disabled:opacity-50">{preparing ? 'جاري تسجيل التحضير...' : 'تسجيل تحضير كمية جديدة'}</button><p className="w-full text-xs text-gray-300">يستخدم مقادير الوصفة المحفوظة ويخصمها من المخزون.</p></div>}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="text-xs text-gray-300">الكمية المتاحة<input aria-label="الكمية المتاحة" type="number" min="0" disabled={Boolean(selectedItemToEdit?.stock?.legacy)} step={editStockUnit === 'unit' ? '1' : 'any'} value={editStockQty} onChange={e => setEditStockQty(e.target.value)} placeholder="غير مسجل" className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label>
                     <label className="text-xs text-gray-300">الوحدة<select aria-label="وحدة المخزون" value={editStockUnit} onChange={e => setEditStockUnit(e.target.value as 'unit' | 'kg' | 'g')} disabled={Boolean(selectedItemToEdit?.stock)} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white"><option value="unit">قطعة</option><option value="kg">كيلوجرام</option><option value="g">جرام</option></select></label>
