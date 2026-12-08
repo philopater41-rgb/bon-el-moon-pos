@@ -1681,10 +1681,10 @@ export default function POSPage() {
             )}
 
             {/* Cart Items List */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
               {cart && cart.items.length > 0 ? (
                 cart.items.map((item) => (
-                  <div key={item.id} className="p-2.5 bg-slate-900/60 border border-white/5 rounded-xl flex flex-col gap-1.5">
+                  <div key={item.id} className="p-2 bg-slate-900/60 border border-white/5 rounded-xl flex flex-col gap-1">
                     <div className="flex items-start justify-between gap-2 flex-row-reverse text-right">
                       <div>
                         <h4 className="font-medium text-xs text-white leading-tight">{item.name}</h4>
@@ -1732,7 +1732,9 @@ export default function POSPage() {
 
             {/* Pricing, Discounts & Payment Selection Section */}
             <div className="p-2 border-t border-white/5 bg-[#0c0907] shrink-0 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs text-amber-300">
+              <details className="rounded-lg border border-white/10 px-2 py-1 text-xs">
+                <summary className="cursor-pointer text-amber-300 font-semibold">خصم الفاتورة: {cart?.discountRate || 0}% {cart && cart.discount > 0 ? `— EGP ${cart.discount.toFixed(2)}` : ''} — تعديل</summary>
+              <div className="flex items-center gap-2 text-xs text-amber-300 mt-1">
                 <label htmlFor="invoice-discount-mode">طريقة خصم الفاتورة</label>
                 <select id="invoice-discount-mode" value={discountMode} onChange={e => setDiscountMode(e.target.value as 'percent' | 'amount')} className="bg-slate-900 rounded p-1 text-white"><option value="percent">نسبة %</option><option value="amount">مبلغ جنيه</option></select>
                 {discountMode === 'amount' && <input aria-label="مبلغ خصم الفاتورة" type="number" min="0" max={cart?.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0} step="1" className="w-24 bg-slate-900 rounded p-1 text-white" value={cart?.discountRate ? Math.round(cart.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) * cart.discountRate) / 100 : ''} onChange={e => { const base = cart?.items.filter(line => !line.customerFixedPrice).reduce((sum, line) => sum + line.totalPrice, 0) || 0; const amount = Number(e.target.value); if (base > 0 && Number.isInteger(amount) && amount >= 0 && amount <= base) handleDiscountChange(String(amount / base * 100)); }} placeholder="جنيه" />}
@@ -1791,6 +1793,8 @@ export default function POSPage() {
                 </div>
               )}
 
+              </details>
+
               {/* Price Calculations */}
               <div className="space-y-0.5 border-b border-white/5 pb-1">
                 <div className="flex justify-between text-xs text-gray-400 flex-row-reverse">
@@ -1815,11 +1819,11 @@ export default function POSPage() {
                   طريقة الدفع (المحددة تظهر بالفاتورة)
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
-                  <button type="button" onClick={() => setPaymentMethod('DEFERRED')} className={`rounded-lg border p-2 text-xs ${paymentMethod === 'DEFERRED' ? 'bg-amber-500/20 border-amber-500 text-amber-200' : 'bg-slate-900 border-white/5 text-gray-400'}`}>آجل على العميل</button>
+                  <button type="button" onClick={() => setPaymentMethod('DEFERRED')} className={`rounded-lg border px-1 py-1.5 text-[11px] font-semibold ${paymentMethod === 'DEFERRED' ? 'bg-amber-500/20 border-amber-500 text-amber-200' : 'bg-slate-900 border-white/5 text-gray-400'}`}>آجل على العميل</button>
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('CASH')}
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                    className={`flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
                       paymentMethod === 'CASH'
                         ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
                         : 'bg-slate-900 border-white/5 text-gray-400 hover:text-white'
@@ -1832,7 +1836,7 @@ export default function POSPage() {
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('VISA')}
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                    className={`flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
                       paymentMethod === 'VISA'
                         ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
                         : 'bg-slate-900 border-white/5 text-gray-400 hover:text-white'
@@ -1845,7 +1849,7 @@ export default function POSPage() {
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('INSTAPAY')}
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                    className={`flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
                       paymentMethod === 'INSTAPAY'
                         ? 'bg-purple-500/20 text-purple-300 border-purple-500/40'
                         : 'bg-slate-900 border-white/5 text-gray-400 hover:text-white'
@@ -1858,7 +1862,7 @@ export default function POSPage() {
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('VODAFONE_CASH')}
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all col-span-1.5 ${
+                    className={`flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
                       paymentMethod === 'VODAFONE_CASH'
                         ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                         : 'bg-slate-900 border-white/5 text-gray-400 hover:text-white'
@@ -1874,14 +1878,14 @@ export default function POSPage() {
                       if (cart?.items.length) { triggerAlert('error', 'الكاش آوت عملية منفصلة؛ أفرغ السلة أولاً'); return; }
                       setPaymentMethod('CASH_OUT');
                     }}
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all col-span-2 ${
+                    className={`flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
                       paymentMethod === 'CASH_OUT'
                         ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                         : 'bg-slate-900 border-white/5 text-gray-400 hover:text-white'
                     }`}
                   >
                     <Wallet className="w-3.5 h-3.5 text-amber-400" />
-                    <span>سحب كاش بالفيزا (Cashout)</span>
+                    <span>كاش آوت</span>
                   </button>
                 </div>
 
@@ -1918,7 +1922,7 @@ export default function POSPage() {
               <button
                 onClick={() => setShowPaymentConfirm(true)}
                 disabled={!cart || (paymentMethod === 'CASH_OUT' ? (!cashOutValid || cart.items.length > 0) : cart.items.length === 0)}
-                className="w-full py-3 bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-600 hover:to-purple-700 text-white font-bold rounded-xl shadow-md transition-all disabled:opacity-50 text-sm flex items-center justify-center gap-2 flex-row-reverse"
+                className="w-full py-2 bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-600 hover:to-purple-700 text-white font-bold rounded-xl shadow-md transition-all disabled:opacity-50 text-sm flex items-center justify-center gap-2 flex-row-reverse"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>{`تأكيد وتقفيل الحساب (EGP ${payableAmount.toFixed(2)})`}</span>
