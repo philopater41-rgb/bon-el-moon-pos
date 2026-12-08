@@ -171,6 +171,13 @@ export async function POST(request: Request) {
               }
             }
 
+            const ingredientLines = itemExists.recipe.filter(recipe => itemExists.stockMode === 'PREPARED' ? recipe.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) : (!tracked || !itemExists.recipe.some(r => !r.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) && r.quantity > 0) || !recipe.rawMaterial.name.endsWith(itemStockMarker(item.itemId))));
+            if (itemExists.stockMode === 'PREPARED' && !tracked) throw new Error('رصيد الصنف المحضر غير متاح');
+            const snapshot: Array<{ materialId: string; quantity: number }> = ingredientLines.map(r => ({ materialId: r.rawMaterialId, quantity: r.quantity * item.qty }));
+            const legacy = legacyByItem.get(item.itemId);
+            if (legacy) snapshot.push({ materialId: legacy.id, quantity: item.qty * 1000 });
+            for (const mod of item.modifiers || []) for (const ing of modifierRecipes.filter(r => r.modifierId === mod.modifierId)) snapshot.push({ materialId: ing.rawMaterialId, quantity: ing.quantity * item.qty });
+            if (snapshot.some(m => !Number.isFinite(m.quantity) || m.quantity < 0)) throw new Error('مقادير مخزون الصنف غير صالحة');
             sanitizedItems.push({
               id: item.id,
               itemId: validItemId,
@@ -180,7 +187,8 @@ export async function POST(request: Request) {
               customerPriceFixed: item.customerPriceFixed === true,
               invoiceDiscountRate: item.invoiceDiscountRate ?? null,
               itemDiscountRate: item.itemDiscountRate ?? 0,
-              recipeOnlyAtSale: itemExists.recipe.some(recipe => !recipe.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) && recipe.quantity > 0),
+              stockSnapshot: snapshot,
+              recipeOnlyAtSale: itemExists.stockMode !== 'PREPARED' && itemExists.recipe.some(recipe => !recipe.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) && recipe.quantity > 0),
               comment: item.comment?.trim() || null,
               modifiers: {
                 create: validModifiers,
@@ -221,16 +229,7 @@ export async function POST(request: Request) {
           if (order.status === 'COMPLETED') {
             const deductions = new Map<string, number>();
             const addDeduction = (id: string, quantity: number) => deductions.set(id, (deductions.get(id) || 0) + quantity);
-            for (const item of order.items) {
-              const recipe = itemsById.get(item.itemId)!.recipe;
-              const recipeOnly = recipe.some(ing => !ing.rawMaterial.name.endsWith(itemStockMarker(item.itemId)) && ing.quantity > 0);
-              for (const ing of recipe) if (!recipeOnly || !ing.rawMaterial.name.endsWith(itemStockMarker(item.itemId))) addDeduction(ing.rawMaterialId, ing.quantity * item.qty);
-              const legacy = legacyByItem.get(item.itemId);
-              if (legacy) addDeduction(legacy.id, item.qty * 1000);
-              for (const mod of item.modifiers || []) {
-                for (const ing of modifierRecipes.filter(recipe => recipe.modifierId === mod.modifierId)) addDeduction(ing.rawMaterialId, ing.quantity * item.qty);
-              }
-            }
+            for (const item of sanitizedItems) for (const movement of item.stockSnapshot) addDeduction(movement.materialId, movement.quantity);
             // Atomic conditional updates keep concurrent orders from overselling.
             for (const [id, quantity] of [...deductions].sort(([a], [b]) => a.localeCompare(b))) {
               const changed = await tx.rawMaterial.updateMany({ where: { id, stockQty: { gte: quantity } }, data: { stockQty: { decrement: quantity } } });

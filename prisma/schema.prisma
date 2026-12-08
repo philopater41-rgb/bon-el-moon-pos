@@ -36,6 +36,7 @@ model Item {
   price       Float
   cost        Float    @default(0.0)
   isActive    Boolean  @default(true)
+  stockMode   String   @default("RECIPE")
   categoryId  String
   category    Category @relation(fields: [categoryId], references: [id])
   recipe      Recipe[]
@@ -302,6 +303,7 @@ model SalesOrderItem {
   invoiceDiscountRate Float?
   itemDiscountRate Float @default(0)
   recipeOnlyAtSale Boolean?
+  stockSnapshot Json?
   
   modifiers    SalesOrderItemModifier[]
 }
@@ -369,6 +371,14 @@ model RestockLog {
   quantity      Float       // purchase unit
   amount        Float       // EGP total paid for this supply
   createdAt     DateTime    @default(now())
+}
+
+model Preparation {
+  id String @id
+  itemId String
+  quantity Float
+  movements Json
+  createdAt DateTime @default(now())
 }
 
 model UserLog {

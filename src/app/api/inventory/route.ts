@@ -8,7 +8,7 @@ export async function GET() {
     const [rawMaterials, recipes] = await Promise.all([prisma.rawMaterial.findMany({
       where: { isActive: true },
       orderBy: { name: 'asc' },
-    }), prisma.recipe.findMany({ select: { itemId: true, rawMaterialId: true, quantity: true, rawMaterial: { select: { name: true } } } })]);
+    }), prisma.recipe.findMany({ select: { itemId: true, rawMaterialId: true, quantity: true, item: { select: { stockMode: true } }, rawMaterial: { select: { name: true } } } })]);
 
     const compositeMarkers = new Set<string>();
     const itemsWithIngredients = new Set(recipes.filter(recipe => recipe.quantity > 0 && !recipe.rawMaterial.name.endsWith(itemStockMarker(recipe.itemId))).map(recipe => recipe.itemId));
@@ -18,7 +18,7 @@ export async function GET() {
       if (!recipe.rawMaterial.name.endsWith(itemStockMarker(recipe.itemId))) continue;
       const hasIngredients = itemsWithIngredients.has(recipe.itemId);
       const usedElsewhere = [...(usage.get(recipe.rawMaterialId) || [])].some(itemId => itemId !== recipe.itemId);
-      if (hasIngredients && !usedElsewhere) compositeMarkers.add(recipe.rawMaterialId);
+      if (recipe.item.stockMode !== 'PREPARED' && hasIngredients && !usedElsewhere) compositeMarkers.add(recipe.rawMaterialId);
     }
 
     const materialsWithStatus = rawMaterials.map((mat) => ({

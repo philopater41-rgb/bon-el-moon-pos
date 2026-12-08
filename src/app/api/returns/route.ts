@@ -150,14 +150,10 @@ export async function POST(request: Request) {
       if (restockItems) {
         for (const [lineId, qty] of requested) {
           const line = order.items.find(item => item.id === lineId)!;
-          const itemId = line.itemId;
-          const ingredients = await tx.recipe.findMany({ where: { itemId }, include: { rawMaterial: true } });
-          for (const ing of ingredients) if (!line.recipeOnlyAtSale || !ing.rawMaterial.name.endsWith(itemStockMarker(itemId))) await tx.rawMaterial.update({ where: { id: ing.rawMaterialId }, data: { stockQty: { increment: ing.quantity * qty } } });
-          const legacy = await findLegacyWeight(tx, itemId, true);
-          if (legacy) await tx.rawMaterial.update({ where: { id: legacy.id }, data: { stockQty: { increment: qty * 1000 } } });
-          for (const modifier of line.modifiers) {
-            const ingredients = await tx.recipeModifier.findMany({ where: { modifierId: modifier.modifierId } });
-            for (const ing of ingredients) await tx.rawMaterial.update({ where: { id: ing.rawMaterialId }, data: { stockQty: { increment: ing.quantity * qty } } });
+          if (!Array.isArray(line.stockSnapshot)) throw new Error('الفاتورة قديمة ولا يوجد سجل دقيق للخامات؛ ألغِ إعادة المخزون وراجعه يدوياً');
+          for (const value of line.stockSnapshot) {
+            if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.materialId !== 'string' || typeof value.quantity !== 'number' || !Number.isFinite(value.quantity) || value.quantity < 0) throw new Error('سجل مخزون الفاتورة غير صالح؛ راجع المخزون يدوياً');
+            await tx.rawMaterial.update({ where: { id: value.materialId }, data: { stockQty: { increment: value.quantity * qty / line.qty } } });
           }
         }
       }

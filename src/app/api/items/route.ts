@@ -124,7 +124,7 @@ export async function POST(request: Request) {
 // PUT: Update an existing menu item and its recipe
 export async function PUT(request: Request) {
   try {
-    const { id, name, price, cost, categoryName, recipe, barcode, stock } = await request.json();
+    const { id, name, price, cost, categoryName, recipe, barcode, stock, stockMode } = await request.json();
     if (!id) {
       return NextResponse.json({ error: 'معرّف الصنف مطلوب.' }, { status: 400 });
     }
@@ -139,6 +139,7 @@ export async function PUT(request: Request) {
     }
 
     const stockInput = parseStock(stock);
+    if (stockMode !== undefined && !['RECIPE', 'PREPARED'].includes(stockMode)) throw new Error('طريقة المخزون غير صالحة');
     const barcodeMap = barcode !== undefined ? await getBarcodes() : null;
     const normalizedBarcode = typeof barcode === 'string' ? barcode.trim() : '';
     if (normalizedBarcode && !barcodeMap) return NextResponse.json({ error: 'يلزم تجهيز قاعدة البيانات لدعم الباركود أولاً.' }, { status: 503 });
@@ -161,6 +162,7 @@ export async function PUT(request: Request) {
         const material = await tx.rawMaterial.create({ data: { name: `${itemName} ${itemStockMarker(id)}`, stockQty: stockInput.quantity, minStockLevel: stockInput.minimum, purchaseUnit: stockInput.unit, deductUnit: stockInput.unit, conversionFactor: 1, costPerPurchaseUnit: Number.isFinite(parsedCost) ? parsedCost : 0 } });
         await tx.recipe.create({ data: { itemId: id, rawMaterialId: material.id, quantity: 1 } });
       }
+      if (stockMode === 'PREPARED' && !stockRecipe && !stockInput) throw new Error('يجب إنشاء رصيد للصنف قبل اختيار التحضير');
       let categoryId: string | undefined;
       if (normalizedCategoryName) {
         const category = await tx.category.upsert({
@@ -174,6 +176,7 @@ export async function PUT(request: Request) {
         where: { id },
         data: {
           name: itemName,
+          ...(stockMode !== undefined ? { stockMode } : {}),
           price: parsedPrice,
           ...(parsedCost !== undefined && Number.isFinite(parsedCost) ? { cost: parsedCost } : {}),
           ...(categoryId ? { categoryId } : {}),

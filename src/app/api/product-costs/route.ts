@@ -72,6 +72,7 @@ export async function GET() {
       return {
         id: item.id,
         name: item.name,
+        stockMode: item.stockMode,
         barcode: barcodeMap?.get(item.id) || null,
         stock: tracked ? { quantity: tracked.stockQty, unit: tracked.deductUnit, minimum: tracked.minStockLevel, materialId: tracked.id, recipeOnly: hasIngredients } : legacy ? { quantity: legacy.stockQty / 1000, unit: 'kg', minimum: legacy.minStockLevel / 1000, materialId: legacy.id, legacy: true } : null,
         categoryId: item.categoryId,
