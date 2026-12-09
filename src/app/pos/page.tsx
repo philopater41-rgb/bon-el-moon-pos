@@ -1584,10 +1584,13 @@ export default function POSPage() {
                         <div key={item.id} className="flex flex-col gap-1">
                         <button
                           onClick={() => handleItemClick(item)}
-                          className="glass-panel-hover flex flex-col justify-between p-3.5 rounded-xl text-right bg-slate-900/40 border border-white/5 h-[95px] cursor-pointer hover:border-cyan-500/30"
+                          className="glass-panel-hover flex flex-col justify-between p-3.5 rounded-xl text-right bg-slate-900/40 border border-white/5 min-h-[95px] cursor-pointer hover:border-cyan-500/30"
                         >
                           <span className="font-semibold text-xs text-white line-clamp-2">{item.name}</span>
-                          {item.stock && <span className={`text-[10px] ${(item.stock.quantity <= 0 || item.stock.quantity < item.stock.minimum) ? "text-rose-400" : "text-gray-400"}`}>{item.stock.recipeOnly ? 'المتاح حسب الخامات' : 'الرصيد عند آخر تحديث'}: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>}
+                          {item.stock && <div className={`text-[10px] ${(item.stock.quantity <= 0 || item.stock.quantity < item.stock.minimum) ? "text-rose-400" : "text-gray-400"}`}>
+                            {item.stock.recipeOnly && <span className="block">الرصيد المسجل: {item.stock.recordedQuantity ?? '—'} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit} (لا يخصم)</span>}
+                            <span className="block">{item.stock.recipeOnly ? 'المتاح من المكونات' : 'الرصيد عند آخر تحديث'}: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>
+                          </div>}
                           <div className="flex items-center justify-between w-full mt-2 flex-row-reverse">
                             <span className="text-cyan-400 font-bold text-xs">EGP {item.price.toFixed(2)}</span>
                             <PlusCircle className="w-4 h-4 text-cyan-400/80" />

@@ -9,7 +9,7 @@ export interface LocalItem {
   id: string;
   name: string;
   barcode?: string | null;
-  stock?: { quantity: number; minimum: number; unit: string; recipeOnly?: boolean } | null;
+  stock?: { quantity: number; recordedQuantity?: number; minimum: number; unit: string; recipeOnly?: boolean } | null;
   tracksInventory?: boolean;
   price: number;
   categoryId: string;
