@@ -24,3 +24,16 @@ test('يوضح الخامة الناقصة والمطلوب والمتاح لل�
     { materialId: 'coffee', name: 'حبشي فاتح', unit: 'g', perUnit: 37.5, available: 19.0625 },
   ]), /حبشي فاتح.*المطلوب 375 جرام.*المتاح 19\.063 جرام/);
 });
+
+test('يرجع كل الخامات الناقصة مجمعة بوحداتها', () => {
+  assert.throws(() => preparationPlan(2, [
+    { materialId: 'a', name: 'بن', unit: 'g', perUnit: 20, available: 10 },
+    { materialId: 'a', name: 'بن', unit: 'g', perUnit: 5, available: 10 },
+    { materialId: 'b', name: 'لبن', unit: 'ml', perUnit: 100, available: 50 },
+  ]), error => {
+    assert.deepEqual(error.shortages.map(s => [s.name, s.needed, s.available, s.unit]), [
+      ['بن', 50, 10, 'g'], ['لبن', 200, 50, 'ml'],
+    ]);
+    return true;
+  });
+});

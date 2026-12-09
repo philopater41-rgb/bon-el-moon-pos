@@ -256,6 +256,7 @@ export default function AdminPage() {
   const preparationPending = useRef<{ id: string; itemId: string; quantity: number } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [preparationQuantity, setPreparationQuantity] = useState('');
+  const [preparationShortages, setPreparationShortages] = useState<Array<{ materialId: string; name: string; unit: string; needed: number; available: number }>>([]);
   const [allowStockCorrection, setAllowStockCorrection] = useState(false);
   const [editStockUnit, setEditStockUnit] = useState<'unit' | 'kg' | 'g'>('unit');
   const [editStockMin, setEditStockMin] = useState('0');
@@ -1117,6 +1118,7 @@ export default function AdminPage() {
   const openEditItemModal = (item: ProductCostItem) => {
     setSelectedItemToEdit(item);
     setPreparationQuantity('');
+    setPreparationShortages([]);
     setAllowStockCorrection(false);
     setEditItemId(item.id);
     setEditItemName(item.name);
@@ -1177,12 +1179,13 @@ export default function AdminPage() {
         if (response.status < 500) {
           preparationPending.current = null;
           localStorage.removeItem('bon-preparation-pending');
-          triggerAlert('error', data.error || 'تعذر التحضير');
+          if (Array.isArray(data.shortages) && data.shortages.length) setPreparationShortages(data.shortages);
+          else triggerAlert('error', data.error || 'تعذر التحضير');
           return;
         }
         throw new Error(data.error || 'تعذر التحضير');
       }
-      preparationPending.current = null; localStorage.removeItem('bon-preparation-pending'); setPreparationQuantity('');
+      preparationPending.current = null; localStorage.removeItem('bon-preparation-pending'); setPreparationQuantity(''); setPreparationShortages([]);
       triggerAlert('success', 'تم تسجيل التحضير وخصم الخامات');
       setShowEditItemModal(false); setSelectedItemToEdit(null);
       void fetchProductCosts(); void fetchInventory();
@@ -3971,6 +3974,7 @@ export default function AdminPage() {
                   <label className="block text-xs text-gray-200">طريقة المخزون<select value={editStockMode} onChange={e => setEditStockMode(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2"><option value="RECIPE">خصم من مكونات الوصفة وقت البيع</option><option value="PREPARED">رصيد محضّر: خصم الخامات وقت التحضير</option></select></label>
                   <p className="text-xs text-amber-300">تغيير الطريقة لا يعدّل الكميات السابقة. راجع الرصيد الفعلي أولاً.</p>
                   {selectedItemToEdit?.stockMode === 'PREPARED' && <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/20 p-3 space-y-2"><p className="text-sm font-bold text-emerald-300">حضّرت كمية جديدة؟ سجلها من هنا</p><p className="text-xs text-gray-200">اكتب الكمية التي حضرتها فقط، وليس إجمالي الرصيد. يضيفها البرنامج للرصيد ويخصم مقادير الوصفة المحفوظة من الخامات. احفظ أي تعديل للوصفة أولاً.</p><div className="flex flex-wrap items-end gap-2"><label className="text-xs text-gray-200">الكمية الجديدة ({editStockUnit === 'kg' ? 'كجم' : editStockUnit === 'g' ? 'جرام' : 'قطعة'})<input aria-label="كمية التحضير" type="number" min="0" step={editStockUnit === 'unit' ? '1' : 'any'} value={preparationQuantity} onChange={e => setPreparationQuantity(e.target.value)} className="block mt-1 w-32 rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label><button type="button" disabled={preparing} onClick={() => void prepareItem()} className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs text-emerald-300 disabled:opacity-50">{preparing ? 'جاري تسجيل التحضير...' : 'تسجيل التحضير وخصم الخامات'}</button></div></div>}
+                  {preparationShortages.length > 0 && <div role="alert" className="rounded-lg border border-rose-400/60 bg-rose-950 p-3 text-sm text-rose-100 space-y-2"><div className="flex justify-between gap-3"><strong>الخامات غير الكافية للتحضير</strong><button type="button" onClick={() => setPreparationShortages([])} aria-label="إغلاق تنبيه الخامات" className="underline">إغلاق</button></div><p>راجع المخزون الفعلي، وحدّثه إذا كان الرصيد المسجل غير صحيح، ثم أعد المحاولة.</p><ul className="space-y-2">{preparationShortages.map(shortage => <li key={shortage.materialId} className="rounded-lg bg-black/20 p-2"><strong>{shortage.name || 'خامة'}</strong>: المطلوب {Number(shortage.needed.toFixed(3))} {({kg:'كجم',g:'جرام',unit:'قطعة',ml:'مل'} as Record<string,string>)[shortage.unit] || shortage.unit}، المتاح {Number(shortage.available.toFixed(3))} {({kg:'كجم',g:'جرام',unit:'قطعة',ml:'مل'} as Record<string,string>)[shortage.unit] || shortage.unit}</li>)}</ul></div>}
                   {selectedItemToEdit?.stockMode === 'PREPARED' && <label className="flex items-center gap-2 text-xs text-amber-300"><input type="checkbox" checked={allowStockCorrection} onChange={e => { setAllowStockCorrection(e.target.checked); if (!e.target.checked) setEditStockQty(String(selectedItemToEdit.stock?.quantity ?? '')); }} />تصحيح الرصيد يدوياً بعد الجرد فقط (لا يخصم الخامات)</label>}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <label className="text-xs text-gray-300">{selectedItemToEdit?.stockMode === 'PREPARED' ? 'الرصيد الجاهز (تصحيح يدوي)' : 'الكمية المتاحة'}<input aria-label="الكمية المتاحة" type="number" min="0" disabled={Boolean(selectedItemToEdit?.stock?.legacy) || (selectedItemToEdit?.stockMode === 'PREPARED' && !allowStockCorrection)} step={editStockUnit === 'unit' ? '1' : 'any'} value={editStockQty} onChange={e => setEditStockQty(e.target.value)} placeholder="غير مسجل" className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" /></label>

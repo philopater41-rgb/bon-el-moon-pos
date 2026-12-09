@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { itemStockMarker } from '@/lib/item-stock';
-import { preparationPlan } from '@/lib/preparation-plan';
+import { preparationPlan, PreparationShortageError } from '@/lib/preparation-plan';
 
 export async function POST(request: Request) {
   try {
@@ -32,6 +32,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ preparation: result });
   } catch (error) {
     console.error('Preparation error', error);
+    if (error instanceof PreparationShortageError) return NextResponse.json({ error: error.message, shortages: error.shortages }, { status: 400 });
     if (typeof error === 'object' && error !== null && 'code' in error) {
       return NextResponse.json({ error: 'تعذر تأكيد التحضير؛ أعد المحاولة بنفس العملية' }, { status: 503 });
     }

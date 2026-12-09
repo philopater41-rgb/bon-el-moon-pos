@@ -1,3 +1,17 @@
+export type PreparationShortage = { materialId: string; name: string; unit: string; needed: number; available: number };
+
+export class PreparationShortageError extends Error {
+  shortages: PreparationShortage[];
+  constructor(shortages: PreparationShortage[]) {
+    const first = shortages[0];
+    const number = (n: number) => Number(n.toFixed(3));
+    const unit = ({ kg: 'كجم', g: 'جرام', unit: 'قطعة', ml: 'مل' } as Record<string, string>)[first.unit] || first.unit;
+    super(first.name ? `المخزون غير كافٍ للتحضير: ${first.name} — المطلوب ${number(first.needed)} ${unit}، المتاح ${number(first.available)} ${unit}` : 'المخزون غير كافٍ للتحضير');
+    this.shortages = shortages;
+    this.name = 'PreparationShortageError';
+  }
+}
+
 /** Calculate the stock movements for a single preparation, in each material's deduction unit. */
 export function preparationPlan(
   quantity: number,
@@ -14,12 +28,7 @@ export function preparationPlan(
     grouped.set(ingredient.materialId, { quantity: (previous?.quantity || 0) + ingredient.perUnit * quantity, available: ingredient.available, name: ingredient.name, unit: ingredient.unit });
   }
   if (!grouped.size) throw new Error('أضف مقادير الوصفة قبل التحضير');
-  return [...grouped].map(([materialId, value]) => {
-    if (value.quantity > value.available + 1e-9) {
-      const number = (n: number) => Number(n.toFixed(3));
-      const unit = ({ kg: 'كجم', g: 'جرام', unit: 'قطعة', ml: 'مل' } as Record<string, string>)[value.unit || ''] || value.unit || '';
-      throw new Error(value.name ? `المخزون غير كافٍ للتحضير: ${value.name} — المطلوب ${number(value.quantity)} ${unit}، المتاح ${number(value.available)} ${unit}` : 'المخزون غير كافٍ للتحضير');
-    }
-    return { materialId, quantity: value.quantity };
-  });
+  const shortages = [...grouped].filter(([, value]) => value.quantity > value.available + 1e-9).map(([materialId, value]) => ({ materialId, name: value.name || '', unit: value.unit || '', needed: value.quantity, available: value.available }));
+  if (shortages.length) throw new PreparationShortageError(shortages);
+  return [...grouped].map(([materialId, value]) => ({ materialId, quantity: value.quantity }));
 }

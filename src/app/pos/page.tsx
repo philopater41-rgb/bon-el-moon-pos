@@ -124,6 +124,14 @@ export default function POSPage() {
   useEffect(() => { return scheduleEffect(() => { try { const saved = localStorage.getItem('bon_uncertain_stock_order'); if (saved) setUncertainOrder(JSON.parse(saved)); } catch { /* Keep the lock until the saved transaction is investigated. */ } }); }, []);
   const [menuSearch, setMenuSearch] = useState('');
   const draggedCategory = useRef<string | null>(null);
+  const draggedItem = useRef<string | null>(null);
+  const [itemOrder, setItemOrder] = useState<Record<string, string[]>>({});
+  useEffect(() => scheduleEffect(() => {
+    try {
+      const data = JSON.parse(localStorage.getItem('bon_item_order') || '{}');
+      if (data && typeof data === 'object' && !Array.isArray(data)) setItemOrder(Object.fromEntries(Object.entries(data).filter(([, value]) => Array.isArray(value)).map(([key, value]) => [key, (value as unknown[]).filter((id): id is string => typeof id === 'string')])));
+    } catch { /* Keep alphabetical order if stored preferences are invalid. */ }
+  }), []);
   const scannerHandler = useRef<(code: string) => void>(() => {});
   const [modifiers, setModifiers] = useState<LocalModifier[]>([]);
   const [halls, setHalls] = useState<LocalHall[]>([]);
@@ -285,6 +293,24 @@ export default function POSPage() {
   const triggerAlert = (type: 'success' | 'error', text: string) => {
     setAlertMsg({ type, text });
     setTimeout(() => setAlertMsg(null), 4000);
+  };
+
+  const orderCategoryItems = (categoryId: string) => {
+    const saved = itemOrder[categoryId] || [];
+    return items.filter(item => item.categoryId === categoryId).sort((a, b) => {
+      const ai = saved.indexOf(a.id), bi = saved.indexOf(b.id);
+      return (ai < 0 ? Number.MAX_SAFE_INTEGER : ai) - (bi < 0 ? Number.MAX_SAFE_INTEGER : bi) || a.name.localeCompare(b.name, 'ar');
+    });
+  };
+  const moveItem = (itemId: string, targetId: string) => {
+    if (!selectedCategoryId || itemId === targetId) return;
+    const ordered = orderCategoryItems(selectedCategoryId).map(item => item.id);
+    const from = ordered.indexOf(itemId), to = ordered.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ordered.splice(to, 0, ordered.splice(from, 1)[0]);
+    const next = { ...itemOrder, [selectedCategoryId]: ordered };
+    setItemOrder(next);
+    try { localStorage.setItem('bon_item_order', JSON.stringify(next)); } catch { triggerAlert('error', 'تعذر حفظ ترتيب الأصناف على هذا الجهاز'); }
   };
 
   const ensureActiveShift = useCallback((): boolean => {
@@ -1577,11 +1603,10 @@ export default function POSPage() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
-                    {items
-                      .filter((i) => i.categoryId === selectedCategoryId && i.name.toLocaleLowerCase('ar').includes(menuSearch.trim().toLocaleLowerCase('ar')))
-                      .sort((a, b) => a.name.localeCompare(b.name, 'ar'))
+                    {(selectedCategoryId ? orderCategoryItems(selectedCategoryId) : [])
+                      .filter((i) => i.name.toLocaleLowerCase('ar').includes(menuSearch.trim().toLocaleLowerCase('ar')))
                       .map((item) => (
-                        <div key={item.id} className="flex flex-col gap-1">
+                        <div key={item.id} className="flex flex-col gap-1" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (draggedItem.current) moveItem(draggedItem.current, item.id); draggedItem.current = null; }}>
                         <button
                           onClick={() => handleItemClick(item)}
                           className="glass-panel-hover flex flex-col justify-between p-3.5 rounded-xl text-right bg-slate-900/40 border border-white/5 min-h-[95px] cursor-pointer hover:border-cyan-500/30"
@@ -1598,6 +1623,7 @@ export default function POSPage() {
                           </div>
                         </button>
                         <button type="button" onClick={(event) => handleOpenModifiers(event, item)} className="text-xs rounded-lg border border-white/10 p-1.5 text-cyan-300 hover:bg-white/10">إضافات وملاحظة</button>
+                        <div className="flex gap-1 text-[10px] text-gray-300"><button type="button" draggable onDragStart={event => { draggedItem.current = item.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', item.id); }} onDragEnd={() => { draggedItem.current = null; }} className="flex-1 rounded border border-white/10 p-1 cursor-grab" aria-label={`اسحب لترتيب ${item.name}`}>اسحب للترتيب</button><button type="button" aria-label={`تقديم ${item.name}`} onClick={() => { if (!selectedCategoryId) return; const ordered = orderCategoryItems(selectedCategoryId); const index = ordered.findIndex(i => i.id === item.id); if (index > 0) moveItem(item.id, ordered[index - 1].id); }} className="rounded border border-white/10 px-2">→</button><button type="button" aria-label={`تأخير ${item.name}`} onClick={() => { if (!selectedCategoryId) return; const ordered = orderCategoryItems(selectedCategoryId); const index = ordered.findIndex(i => i.id === item.id); if (index >= 0 && index < ordered.length - 1) moveItem(item.id, ordered[index + 1].id); }} className="rounded border border-white/10 px-2">←</button></div>
                         </div>
                       ))}
                     {!loadingPOS && items.filter((i) => i.categoryId === selectedCategoryId && i.name.toLocaleLowerCase('ar').includes(menuSearch.trim().toLocaleLowerCase('ar'))).length === 0 && (
