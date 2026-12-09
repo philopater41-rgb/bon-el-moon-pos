@@ -18,3 +18,9 @@ test('يرفض التحضير عند عدم كفاية إجمالي خامة م�
   assert.throws(() => preparationPlan(-1, []), /غير صالحة/);
   assert.throws(() => preparationPlan(1, []), /مقادير/);
 });
+
+test('يوضح الخامة الناقصة والمطلوب والمتاح للتحضير', () => {
+  assert.throws(() => preparationPlan(10, [
+    { materialId: 'coffee', name: 'حبشي فاتح', unit: 'g', perUnit: 37.5, available: 19.0625 },
+  ]), /حبشي فاتح.*المطلوب 375 جرام.*المتاح 19\.063 جرام/);
+});

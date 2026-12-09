@@ -20,7 +20,7 @@ export async function POST(request: Request) {
       if (!marker || marker.quantity !== 1) throw new Error('رصيد الصنف المحضّر غير متاح');
       if (marker.rawMaterial.deductUnit === 'unit' && !Number.isInteger(amount)) throw new Error('كمية التحضير بالقطعة يجب أن تكون عدداً صحيحاً');
       const ingredients = item.recipe.filter(r => r.rawMaterialId !== marker.rawMaterialId);
-      const movements = preparationPlan(amount, ingredients.map(r => ({ materialId: r.rawMaterialId, perUnit: r.quantity, available: r.rawMaterial.stockQty })));
+      const movements = preparationPlan(amount, ingredients.map(r => ({ materialId: r.rawMaterialId, perUnit: r.quantity, available: r.rawMaterial.stockQty, name: r.rawMaterial.name, unit: r.rawMaterial.deductUnit })));
       const record = await tx.preparation.create({ data: { id, itemId, quantity: amount, movements } });
       for (const movement of movements.sort((a, b) => a.materialId.localeCompare(b.materialId))) {
         const updated = await tx.rawMaterial.updateMany({ where: { id: movement.materialId, isActive: true, stockQty: { gte: movement.quantity } }, data: { stockQty: { decrement: movement.quantity } } });
