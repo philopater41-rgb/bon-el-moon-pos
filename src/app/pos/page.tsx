@@ -191,6 +191,7 @@ export default function POSPage() {
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
   const [correctionLineId, setCorrectionLineId] = useState('');
   const [replacementItemId, setReplacementItemId] = useState('');
+  const [correctPaymentMethod, setCorrectPaymentMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH'>('CASH');
   const [returnReason, setReturnReason] = useState('طلب العميل');
   const [returnRestock, setReturnRestock] = useState(true);
   const [creditReturnMethod, setCreditReturnMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH'>('CASH');
@@ -1105,6 +1106,27 @@ export default function POSPage() {
       try { const shiftResponse = await fetch('/api/shifts/active'); if (shiftResponse.ok) { const shiftData = await shiftResponse.json(); if (shiftData.activeShift) setActiveShift(shiftData.activeShift); } } catch { /* The correction is already saved; the shift refresh can retry later. */ }
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تصحيح الفاتورة'); }
     finally { setSubmittingReturn(false); }
+  };
+
+  const handleCorrectPayment = async () => {
+    if (!selectedReturnOrder || !activeShift || submittingReturn) return;
+    const order = selectedReturnOrder;
+    if (order.shiftId !== activeShift.id || order.returns.length || order.returnedAmount) { triggerAlert('error', 'تصحيح الدفع متاح في وردية الفاتورة المفتوحة وقبل المرتجعات'); return; }
+    if (order.paymentMethod === correctPaymentMethod) { triggerAlert('error', 'اختر طريقة دفع مختلفة'); return; }
+    if (!window.confirm(`تعديل طريقة الدفع للفاتورة ${order.receiptNumber || ''} من ${getPaymentMethodArabic(order.paymentMethod)} إلى ${getPaymentMethodArabic(correctPaymentMethod)}؟\nسيتم تعديل إجماليات الوردية دون تغيير قيمة الفاتورة.`)) return;
+    setSubmittingReturn(true);
+    try {
+      const response = await fetch(`/api/sales-orders/${order.id}/payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shiftId: activeShift.id, expectedMethod: order.paymentMethod, paymentMethod: correctPaymentMethod, expectedTotal: order.total }) });
+      const data = await response.json();
+      if (!response.ok) { triggerAlert('error', data.error || 'تعذر تعديل طريقة الدفع'); return; }
+      setSelectedReturnOrder(null); setShowReturnModal(false);
+      triggerAlert('success', 'تم تعديل طريقة الدفع وتحديث الوردية');
+      try { const result = await fetch('/api/shifts/active'); if (result.ok) { const data = await result.json(); if (data.activeShift) setActiveShift(data.activeShift); } } catch { /* Refresh on the next load if the connection is interrupted. */ }
+    } catch {
+      setSelectedReturnOrder(null);
+      triggerAlert('error', 'تعذر التأكد من التعديل؛ افتح الفاتورة مجدداً للتحقق قبل المحاولة');
+      void loadReturnOrders(returnSearchQuery, returnSearchDate);
+    } finally { setSubmittingReturn(false); }
   };
 
   // Open shift submit
@@ -2057,7 +2079,7 @@ export default function POSPage() {
                     {recentCompletedOrders.map((ord) => (
                         <div
                           key={ord.id}
-                          onClick={() => { setReturnQuantities({}); setReturnRestock(ord.items.every(line => Array.isArray(line.stockSnapshot))); setSelectedReturnOrder(ord); }}
+                          onClick={() => { setReturnQuantities({}); setReturnRestock(ord.items.every(line => Array.isArray(line.stockSnapshot))); setCorrectPaymentMethod(['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH'].includes(ord.paymentMethod) ? ord.paymentMethod as typeof correctPaymentMethod : 'CASH'); setSelectedReturnOrder(ord); }}
                           className="p-3 bg-slate-900/60 hover:bg-white/5 border border-white/5 rounded-xl flex items-center justify-between cursor-pointer transition-all flex-row-reverse"
                         >
                           <div className="text-right">
@@ -2097,6 +2119,13 @@ export default function POSPage() {
                     <select aria-label="السطر المراد تصحيحه" value={correctionLineId} onChange={e => setCorrectionLineId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر السطر الخطأ</option>{selectedReturnOrder.items.map(line => <option key={line.id} value={line.id}>{line.item.name} — {line.qty} — {line.totalPrice.toFixed(2)} ج {line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ')}</option>)}</select>
                     <select aria-label="الصنف البديل" value={replacementItemId} onChange={e => setReplacementItemId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر الصنف البديل</option>{[...items].sort((a,b) => a.name.localeCompare(b.name, 'ar')).map(item => <option key={item.id} value={item.id}>{item.name} — {item.price.toFixed(2)} ج</option>)}</select>
                     <button type="button" disabled={submittingReturn || !correctionLineId || !replacementItemId} onClick={() => void handleCorrectOrder()} className="rounded-lg bg-cyan-700 px-3 py-2 text-xs text-white disabled:opacity-40">مراجعة فرق السعر وتصحيح السطر</button>
+                  </div>
+
+                  <div className="rounded-xl border border-amber-500/30 p-3 space-y-2">
+                    <p className="text-xs text-amber-300">تصحيح طريقة الدفع (فواتير الوردية المفتوحة قبل المرتجعات)</p>
+                    <p className="text-xs text-gray-300">المسجل: {getPaymentMethodArabic(selectedReturnOrder.paymentMethod)}. اختر وسيلة الدفع الفعلية؛ التصحيح يعدّل التسجيل ولا ينقل أموالاً. الآجل والكاش آوت لهما إجراءات منفصلة.</p>
+                    <select aria-label="طريقة الدفع الصحيحة" value={correctPaymentMethod} onChange={e => setCorrectPaymentMethod(e.target.value as typeof correctPaymentMethod)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="CASH">كاش</option><option value="VISA">فيزا</option><option value="INSTAPAY">إنستا باي</option><option value="VODAFONE_CASH">فودافون كاش</option></select>
+                    <button type="button" disabled={submittingReturn || !activeShift || selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length > 0 || !['CASH','VISA','INSTAPAY','VODAFONE_CASH'].includes(selectedReturnOrder.paymentMethod) || correctPaymentMethod === selectedReturnOrder.paymentMethod} onClick={() => void handleCorrectPayment()} className="rounded-lg bg-amber-700 px-3 py-2 text-xs text-white disabled:opacity-40">تصحيح طريقة الدفع</button>
                   </div>
 
                   <div>
@@ -2145,7 +2174,7 @@ export default function POSPage() {
                   <div className="grid grid-cols-2 gap-3 pt-2">
                     <button onClick={() => setSelectedReturnOrder(null)} className="py-2.5 border border-white/10 text-white rounded-xl text-xs">إلغاء</button>
                     <button disabled={submittingReturn} onClick={handleProcessReturn} className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs">
-                      {submittingReturn ? 'جاري الإرجاع...' : 'تأكيد إرجاع الأصناف المحددة'}
+                      {submittingReturn ? 'جاري تنفيذ العملية...' : 'تأكيد إرجاع الأصناف المحددة'}
                     </button>
                   </div>
                 </div>

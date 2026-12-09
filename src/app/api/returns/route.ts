@@ -126,7 +126,7 @@ export async function POST(request: Request) {
       const expectedRefund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round(refundGross / lineTotal * order.total * 100) / 100);
       if (Math.abs(expectedRefund - totalRefundVal) > 0.001) throw new Error('قيمة المرتجع لا تطابق الأصناف المحددة');
       const isFullReturn = newReturnedAmount >= order.total - 0.000001;
-      const claimed = await tx.salesOrder.updateMany({ where: { id: orderId, returnedAmount: order.returnedAmount, total: order.total, status: order.status }, data: {
+      const claimed = await tx.salesOrder.updateMany({ where: { id: orderId, returnedAmount: order.returnedAmount, total: order.total, status: order.status, paymentMethod: order.paymentMethod }, data: {
         returnStatus: isFullReturn ? 'FULL' : 'PARTIAL', returnedAmount: newReturnedAmount,
         returnReason: reason.trim(), status: isFullReturn ? 'REFUNDED' : order.status,
       } });

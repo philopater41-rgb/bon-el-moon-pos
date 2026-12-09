@@ -65,7 +65,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if (legacyNew) newSnapshot.push({ materialId: legacyNew.id, quantity: line.qty * 1000 });
       const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacementUnitPrice, totalPrice: lineNet, comment: null, customerPriceFixed: Boolean(customerPrice), itemDiscountRate: customerPrice ? 0 : line.itemDiscountRate, recipeOnlyAtSale: newRecipeOnly, stockSnapshot: newSnapshot } });
       if (!updatedLine.count) throw new Error('تغير الصنف بالتزامن؛ أعد المحاولة');
-      const claimed = await tx.salesOrder.updateMany({ where: { id, total: order.total, subtotal: order.subtotal, discount: order.discount, returnedAmount: 0, status: 'COMPLETED' }, data: { subtotal, discount, total } });
+      const claimed = await tx.salesOrder.updateMany({ where: { id, total: order.total, subtotal: order.subtotal, discount: order.discount, returnedAmount: 0, status: 'COMPLETED', paymentMethod: order.paymentMethod }, data: { subtotal, discount, total } });
       if (!claimed.count) throw new Error('تغيرت الفاتورة بالتزامن؛ أعد فتحها');
       const changes = new Map<string, number>();
       const add = (materialId: string, delta: number) => changes.set(materialId, (changes.get(materialId) || 0) + delta);

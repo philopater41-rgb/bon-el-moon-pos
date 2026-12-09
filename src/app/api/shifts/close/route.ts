@@ -9,7 +9,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Shift ID is required' }, { status: 400 });
     }
 
-    const shift = await prisma.shift.findUnique({
+    const updatedShift = await prisma.$transaction(async tx => {
+    const lock = await tx.shift.updateMany({ where: { id: shiftId, closedAt: null }, data: { floatCash: { increment: 0 } } });
+    if (!lock.count) throw new Error('الوردية غير موجودة أو تم تقفيلها بالفعل');
+    const shift = await tx.shift.findUnique({
       where: { id: shiftId },
       include: {
         orders: {
@@ -22,11 +25,11 @@ export async function POST(request: Request) {
     });
 
     if (!shift) {
-      return NextResponse.json({ error: 'Shift not found' }, { status: 404 });
+      throw new Error('الوردية غير موجودة');
     }
 
     if (shift.closedAt) {
-      return NextResponse.json({ error: 'Shift is already closed' }, { status: 400 });
+      throw new Error('تم تقفيل الوردية بالفعل');
     }
 
     // 1. Calculate sales by payment method (net of returns)
@@ -103,7 +106,7 @@ export async function POST(request: Request) {
     const varianceVodafoneCash = actVodafoneCash - expectedVodafoneCash;
 
     // Update shift
-    const updatedShift = await prisma.shift.update({
+    return tx.shift.update({
       where: { id: shiftId },
       data: {
         closedAt: new Date(),
@@ -128,10 +131,12 @@ export async function POST(request: Request) {
         },
       },
     });
+    });
 
     return NextResponse.json({ shift: updatedShift });
   } catch (error) {
     console.error('Close shift error:', error);
+    if (error instanceof Error && (error.message === 'تم تقفيل الوردية بالفعل' || error.message === 'الوردية غير موجودة أو تم تقفيلها بالفعل' || error.message === 'الوردية غير موجودة')) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
