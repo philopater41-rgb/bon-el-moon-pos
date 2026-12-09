@@ -1588,8 +1588,9 @@ export default function POSPage() {
                         >
                           <span className="font-semibold text-xs text-white line-clamp-2">{item.name}</span>
                           {item.stock && <div className={`text-[10px] ${(item.stock.quantity <= 0 || item.stock.quantity < item.stock.minimum) ? "text-rose-400" : "text-gray-400"}`}>
-                            {item.stock.recipeOnly && <span className="block">الرصيد المسجل: {item.stock.recordedQuantity ?? '—'} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit} (لا يخصم)</span>}
-                            <span className="block">{item.stock.recipeOnly ? 'المتاح من المكونات' : 'الرصيد عند آخر تحديث'}: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>
+                            {item.stock.recipeOnly && <span className="block">الرصيد المسجل: {item.stock.recordedQuantity == null ? 'غير مسجل' : `${item.stock.recordedQuantity} ${({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}`} (لا يخصم)</span>}
+                            <span className="block">{item.stock.recipeOnly ? 'المتاح من المكونات المشتركة' : 'الرصيد الجاهز عند آخر تحديث'}: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>
+                            {item.stock.preparableQuantity !== undefined && <span className="block text-gray-400">المتاح للتحضير من المكونات المشتركة: {item.stock.preparableQuantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>}
                           </div>}
                           <div className="flex items-center justify-between w-full mt-2 flex-row-reverse">
                             <span className="text-cyan-400 font-bold text-xs">EGP {item.price.toFixed(2)}</span>

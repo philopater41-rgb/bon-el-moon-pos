@@ -48,7 +48,26 @@ export async function GET() {
     }
 
     return NextResponse.json({
-      categories: categories.map(category => ({ ...category, items: category.items.map(item => { const trackedRecipe = item.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(item.id))); const tracked = trackedRecipe?.rawMaterial; const ingredients = item.recipe.filter(recipe => !recipe.rawMaterial.name.endsWith(itemStockMarker(item.id)) && recipe.quantity > 0); const recipeOnly = Boolean(item.stockMode !== 'PREPARED' && tracked && ingredients.length); const available = recipeAvailability(ingredients, tracked?.deductUnit || 'unit'); const matches = legacyWeight(item); const legacy = matches.length === 1 ? matches[0] : null; return { id: item.id, name: item.name, price: item.price, barcode: barcodeMap?.get(item.id) || null, tracksInventory: item.recipe.length > 0 || Boolean(legacy), stock: tracked ? { quantity: recipeOnly ? available : tracked.stockQty, recordedQuantity: tracked.stockQty, minimum: recipeOnly ? 0 : tracked.minStockLevel, unit: tracked.deductUnit, recipeOnly } : legacy ? { quantity: legacy.stockQty / 1000, minimum: legacy.minStockLevel / 1000, unit: 'kg' } : null }; }) })),
+      categories: categories.map(category => ({
+        ...category,
+        items: category.items.map(item => {
+          const tracked = item.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(item.id)))?.rawMaterial;
+          const ingredients = item.recipe.filter(recipe => !recipe.rawMaterial.name.endsWith(itemStockMarker(item.id)) && recipe.quantity > 0);
+          const recipeOnly = item.stockMode !== 'PREPARED' && ingredients.length > 0;
+          const unit = tracked?.deductUnit || 'unit';
+          const available = recipeAvailability(ingredients, unit);
+          const matches = legacyWeight(item);
+          const legacy = matches.length === 1 ? matches[0] : null;
+          const stock = tracked
+            ? { quantity: recipeOnly ? available : tracked.stockQty, recordedQuantity: tracked.stockQty, minimum: recipeOnly ? 0 : tracked.minStockLevel, unit, recipeOnly, ...(item.stockMode === 'PREPARED' && ingredients.length ? { preparableQuantity: available } : {}) }
+            : legacy
+              ? { quantity: legacy.stockQty / 1000, minimum: legacy.minStockLevel / 1000, unit: 'kg' }
+              : ingredients.length
+                ? { quantity: available, recordedQuantity: null, minimum: 0, unit, recipeOnly: true }
+                : null;
+          return { id: item.id, name: item.name, price: item.price, barcode: barcodeMap?.get(item.id) || null, tracksInventory: item.recipe.length > 0 || Boolean(legacy), stock };
+        }),
+      })),
       modifiers,
       halls,
       customers,
