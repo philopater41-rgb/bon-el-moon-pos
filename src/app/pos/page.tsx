@@ -60,7 +60,7 @@ interface ReturnableOrder {
   customerId?: string | null;
   customerName?: string | null;
   customer?: { name: string } | null;
-  items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; customerPriceFixed?: boolean; invoiceDiscountRate?: number | null; itemDiscountRate?: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
+  items: Array<{ id: string; itemId: string; qty: number; unitPrice: number; totalPrice: number; stockSnapshot?: unknown; customerPriceFixed?: boolean; invoiceDiscountRate?: number | null; itemDiscountRate?: number; item: { name: string }; modifiers: Array<{ modifier: { name: string } | null }> }>;
   returns: Array<{ items: Array<{ id: string; itemId: string; quantity: number }> }>;
   creditPayments: Array<{ amountCents: number }>;
 }
@@ -2027,7 +2027,7 @@ export default function POSPage() {
                     {recentCompletedOrders.map((ord) => (
                         <div
                           key={ord.id}
-                          onClick={() => { setReturnQuantities({}); setSelectedReturnOrder(ord); }}
+                          onClick={() => { setReturnQuantities({}); setReturnRestock(ord.items.every(line => Array.isArray(line.stockSnapshot))); setSelectedReturnOrder(ord); }}
                           className="p-3 bg-slate-900/60 hover:bg-white/5 border border-white/5 rounded-xl flex items-center justify-between cursor-pointer transition-all flex-row-reverse"
                         >
                           <div className="text-right">
@@ -2080,8 +2080,9 @@ export default function POSPage() {
                     </select>
                   </div>
 
+                  {selectedReturnOrder.items.some(line => !Array.isArray(line.stockSnapshot)) && <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">فاتورة قديمة: سجل الخامات المخصومة غير متاح. يمكن إتمام المرتجع بدون إعادة المخزون آلياً، ثم مراجعة الكميات يدوياً.</p>}
                   <div className="flex items-center gap-2">
-                    <input type="checkbox" id="restock" checked={returnRestock} onChange={(e) => setReturnRestock(e.target.checked)} className="rounded" />
+                    <input type="checkbox" id="restock" disabled={selectedReturnOrder.items.some(line => !Array.isArray(line.stockSnapshot))} checked={returnRestock} onChange={(e) => setReturnRestock(e.target.checked)} className="rounded" />
                     <label htmlFor="restock" className="text-xs text-gray-300">إعادة الخامات والمكونات للمخزن</label>
                   </div>
                   {selectedReturnOrder.paymentMethod === 'DEFERRED' && <label className="block text-xs text-amber-300">لو قيمة المرتجع أكبر من الدين المتبقي، رد الفرق بطريقة:
