@@ -97,6 +97,7 @@ export interface LocalSalesOrder {
   customerName?: string | null;
   orderType: 'DINE_IN' | 'TAKEAWAY';
   paymentMethod: PaymentMethodType;
+  initialPayment?: { amountCents: number; paymentMethod: 'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH' };
   cashOutAmount?: number;
   cashOutFee?: number;
   status: 'COMPLETED' | 'CANCELLED' | 'REFUNDED';

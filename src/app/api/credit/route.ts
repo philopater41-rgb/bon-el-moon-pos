@@ -7,10 +7,13 @@ const cents = (value: number) => Math.round(value * 100);
 
 export async function GET(request: Request) {
   try {
-    const customerId = new URL(request.url).searchParams.get('customerId');
-    if (!customerId) return NextResponse.json({ error: 'العميل مطلوب' }, { status: 400 });
-    const orders = await prisma.salesOrder.findMany({ where: { customerId, paymentMethod: 'DEFERRED', status: { in: ['COMPLETED', 'REFUNDED'] } }, orderBy: { createdAt: 'desc' }, include: { creditPayments: { orderBy: { createdAt: 'desc' } } } });
-    return NextResponse.json({ orders: orders.map(order => ({ ...order, outstandingCents: Math.max(0, cents(order.total - order.returnedAmount) - order.creditPayments.reduce((sum, payment) => sum + payment.amountCents, 0)) })) });
+    const params = new URL(request.url).searchParams;
+    const customerId = params.get('customerId');
+    const openOnly = params.get('open') === '1';
+    if (!customerId && !openOnly) return NextResponse.json({ error: 'العميل مطلوب' }, { status: 400 });
+    const orders = await prisma.salesOrder.findMany({ where: { ...(customerId ? { customerId } : {}), paymentMethod: 'DEFERRED', status: { in: ['COMPLETED', 'REFUNDED'] } }, orderBy: { createdAt: 'desc' }, include: { customer: { select: { name: true } }, creditPayments: { orderBy: { createdAt: 'desc' } } } });
+    const balances = orders.map(order => ({ ...order, outstandingCents: Math.max(0, cents(order.total - order.returnedAmount) - order.creditPayments.reduce((sum, payment) => sum + payment.amountCents, 0)) }));
+    return NextResponse.json({ orders: openOnly ? balances.filter(order => order.outstandingCents > 0) : balances });
   } catch (error) {
     console.error('Credit balance error:', error);
     return NextResponse.json({ error: 'الآجل غير متاح؛ يلزم تجهيز قاعدة البيانات.' }, { status: 503 });
@@ -27,6 +30,8 @@ export async function POST(request: Request) {
         if (prior.orderId !== orderId || prior.shiftId !== shiftId || prior.amountCents !== amountCents || prior.paymentMethod !== paymentMethod || prior.kind !== 'PAYMENT') throw new CreditValidationError('رقم عملية السداد مستخدم لبيانات مختلفة');
         return prior;
       }
+      const openShift = await tx.shift.updateMany({ where: { id: shiftId, closedAt: null }, data: { floatCash: { increment: 0 } } });
+      if (!openShift.count) throw new CreditValidationError('يلزم وردية مفتوحة لتسجيل السداد');
       // Updating the same value obtains an order row lock before reading balances.
       const locked = await tx.salesOrder.updateMany({ where: { id: orderId, paymentMethod: 'DEFERRED' }, data: { paymentMethod: 'DEFERRED' } });
       if (!locked.count) throw new CreditValidationError('فاتورة الآجل غير موجودة');

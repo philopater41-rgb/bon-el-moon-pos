@@ -202,6 +202,11 @@ export default function AdminPage() {
   const [customerPriceItem, setCustomerPriceItem] = useState('');
   const [customerPriceValue, setCustomerPriceValue] = useState('');
   const [customerHistory, setCustomerHistory] = useState<{ id: string; name: string; orders: OrderView[]; creditOrders: Array<{ id: string; receiptNumber: string | null; total: number; outstandingCents: number; creditPayments: Array<{ id: string; amountCents: number; kind: string; paymentMethod: string; createdAt: string }> }> } | null>(null);
+  const [showOpenCredit, setShowOpenCredit] = useState(false);
+  const [openCreditSearch, setOpenCreditSearch] = useState('');
+  const [openCreditLoading, setOpenCreditLoading] = useState(false);
+  const [openCreditError, setOpenCreditError] = useState('');
+  const [openCreditOrders, setOpenCreditOrders] = useState<Array<{ id: string; receiptNumber: string | null; createdAt: string; total: number; returnedAmount: number; outstandingCents: number; customerName: string | null; customer: { name: string } | null }>>([]);
   const [discountReasons, setDiscountReasons] = useState<DiscountReason[]>([]);
   const [showAddCustModal, setShowAddCustModal] = useState(false);
   const [newCustName, setNewCustName] = useState('');
@@ -340,6 +345,7 @@ export default function AdminPage() {
   });
   const [loadingLedger, setLoadingLedger] = useState(false);
   const [activeLedgerView, setActiveLedgerView] = useState<'daily' | 'monthly'>('daily');
+  const [selectedLedgerDay, setSelectedLedgerDay] = useState<string | null>(null);
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [ledgerFromMonth, setLedgerFromMonth] = useState('');
   const [ledgerToMonth, setLedgerToMonth] = useState('');
@@ -789,6 +795,15 @@ export default function AdminPage() {
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر إلغاء السعر'); }
   };
 
+  const fetchOpenCredit = useCallback(async () => {
+    setOpenCreditLoading(true); setOpenCreditError('');
+    try { const response = await fetch('/api/credit?open=1'); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'تعذر تحميل الآجل'); setOpenCreditOrders(data.orders || []); }
+    catch (error) { setOpenCreditError(error instanceof Error ? error.message : 'تعذر تحميل الآجل'); }
+    finally { setOpenCreditLoading(false); }
+  }, []);
+
+  useEffect(() => { if (showOpenCredit && activeTab === 'invoices-ledger') return scheduleEffect(() => { void fetchOpenCredit(); }); }, [showOpenCredit, activeTab, fetchOpenCredit]);
+
   const handleCreditPayment = async (orderId: string, outstandingCents: number) => {
     const existing = localStorage.getItem('bon_pending_credit_payment');
     let payload: { id: string; orderId: string; shiftId: string; amountCents: number; paymentMethod: string };
@@ -822,6 +837,8 @@ export default function AdminPage() {
       const customer = customers.find(c => c.id === customerHistory?.id);
       if (customer) await openCustomerHistory(customer);
       if (selectedPeriod) await openPeriodOrders(selectedPeriod.type, selectedPeriod.key, selectedPeriod.title);
+      if (showOpenCredit) await fetchOpenCredit();
+      void fetchSalesLedger();
       void fetchAnalytics();
       triggerAlert('success', 'تم تسجيل السداد');
     } catch { triggerAlert('error', 'تعذر التأكد من السداد. أعد التحقق من نفس الفاتورة قبل تسجيل سداد آخر.'); }
@@ -1364,6 +1381,7 @@ export default function AdminPage() {
   };
 
   const openPeriodOrders = async (type: 'day' | 'month', key: string, title: string) => {
+    if (type === 'day') setSelectedLedgerDay(key);
     setSelectedPeriod({ type, key, title });
     setPeriodOrders([]);
     setPeriodSummary(null);
@@ -1795,6 +1813,8 @@ export default function AdminPage() {
                 </div>
               </div>
 
+              <button type="button" onClick={() => setShowOpenCredit(value => !value)} className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2 text-sm font-bold text-amber-200">{showOpenCredit ? 'إخفاء فواتير الآجل' : 'فواتير الآجل غير المسددة'}</button>
+              {showOpenCredit && <div className="glass-panel rounded-xl border border-amber-500/30 p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><strong>فواتير الآجل المفتوحة</strong><button type="button" onClick={() => void fetchOpenCredit()} className="text-xs text-cyan-300 underline">تحديث</button></div><input aria-label="بحث فواتير الآجل" value={openCreditSearch} onChange={e => setOpenCreditSearch(e.target.value)} placeholder="ابحث برقم الفاتورة أو العميل" className="w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-sm" />{openCreditLoading ? <p>جاري تحميل فواتير الآجل...</p> : openCreditError ? <p role="alert" className="text-rose-300">{openCreditError}</p> : openCreditOrders.filter(order => `${order.receiptNumber || ''} ${order.customer?.name || order.customerName || ''}`.toLocaleLowerCase('ar').includes(openCreditSearch.trim().toLocaleLowerCase('ar'))).length === 0 ? <p className="text-sm text-gray-400">لا توجد فواتير آجلة مفتوحة مطابقة.</p> : <div className="space-y-2 max-h-96 overflow-auto">{openCreditOrders.filter(order => `${order.receiptNumber || ''} ${order.customer?.name || order.customerName || ''}`.toLocaleLowerCase('ar').includes(openCreditSearch.trim().toLocaleLowerCase('ar'))).map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs flex flex-wrap justify-between gap-2"><div><strong>{order.receiptNumber || 'فاتورة'}</strong> — {order.customer?.name || order.customerName || 'عميل'}<p>{new Date(order.createdAt).toLocaleDateString('ar-EG')} — إجمالي الفاتورة {order.total.toFixed(2)} ج — المتبقي <strong className="text-amber-300">{(order.outstandingCents / 100).toFixed(2)} ج</strong></p></div><button type="button" onClick={() => void handleCreditPayment(order.id, order.outstandingCents)} className="rounded-lg bg-amber-700 px-3 py-2 font-bold">تسجيل دفعة</button></div>)}</div>}</div>}
               {activeLedgerView === 'monthly' && <div className="flex flex-wrap gap-2 items-center text-xs"><label>من شهر <input type="month" value={ledgerFromMonth} onChange={e => setLedgerFromMonth(e.target.value)} className="bg-slate-900 rounded p-2" /></label><label>إلى شهر <input type="month" value={ledgerToMonth} onChange={e => setLedgerToMonth(e.target.value)} className="bg-slate-900 rounded p-2" /></label><button type="button" onClick={() => { setLedgerFromMonth(''); setLedgerToMonth(''); }} className="text-amber-300 underline">الشهر الحالي</button></div>}
               {/* Dynamic KPI Overview Cards */}
               {(() => {
@@ -1803,7 +1823,7 @@ export default function AdminPage() {
                 const aggregated: Partial<LedgerSummary> = (ledgerFromMonth || ledgerToMonth) ? selectedMonths.reduce<Partial<LedgerSummary>>((a, m) => ({ totalNet: (a.totalNet || 0) + m.totalNet, cogs: (a.cogs || 0) + m.cogs, netProfit: (a.netProfit || 0) + m.netProfit, totalDiscounts: (a.totalDiscounts || 0) + m.totalDiscounts, returnsAmount: (a.returnsAmount || 0) + m.returnsAmount, returnsCount: (a.returnsCount || 0) + m.returnsCount, ordersCount: (a.ordersCount || 0) + m.ordersCount, activeDaysCount: (a.activeDaysCount || 0) + m.activeDaysCount, payments: { CASH: (a.payments?.CASH || 0) + m.payments.CASH, VISA: (a.payments?.VISA || 0) + m.payments.VISA, INSTAPAY: (a.payments?.INSTAPAY || 0) + m.payments.INSTAPAY, VODAFONE_CASH: (a.payments?.VODAFONE_CASH || 0) + m.payments.VODAFONE_CASH, CASH_OUT: (a.payments?.CASH_OUT || 0) + m.payments.CASH_OUT } }), {}) : {};
                 if (aggregated.ordersCount) aggregated.avgTicket = (aggregated.totalNet || 0) / aggregated.ordersCount;
                 const summary: Partial<LedgerSummary> = isDaily
-                  ? (ledgerData.todaySummary || (ledgerData.days && ledgerData.days[0]) || {})
+                  ? ((selectedLedgerDay && ledgerData.days.find(day => day.date === selectedLedgerDay)) || ledgerData.todaySummary || (ledgerData.days && ledgerData.days[0]) || {})
                   : (ledgerFromMonth || ledgerToMonth) ? aggregated : (ledgerData.monthSummary || (ledgerData.months && ledgerData.months[0]) || {});
 
                 const netSales = summary.totalNet || 0;
@@ -1831,7 +1851,7 @@ export default function AdminPage() {
                         </span>
                       </span>
                       <span className="text-[11px] text-gray-500">
-                        {isDaily ? 'تحديث لحظي لليوم الحالي' : `عبر ${summary.activeDaysCount || 0} يوم عمل نشط`}
+                        {isDaily ? (selectedLedgerDay ? `اليوم المحدد: ${selectedLedgerDay}` : 'تحديث لحظي لليوم الحالي') : `عبر ${summary.activeDaysCount || 0} يوم عمل نشط`}
                       </span>
                     </div>
 
@@ -4847,6 +4867,7 @@ export default function AdminPage() {
                 <span className="font-mono text-emerald-600">EGP {Number(selectedOrderReceipt.total).toFixed(2)}</span>
               </div>
               {(selectedOrderReceipt.returnedAmount || 0) > 0 && <><div className="text-rose-600 font-bold">مرتجع: {selectedOrderReceipt.returns?.flatMap(ret => ret.items).map(item => `${item.item.name} × ${item.quantity}`).join('، ') || 'راجع سجل المرتجعات'}</div><div className="flex justify-between text-rose-600"><span>المبلغ المرتجع:</span><span>EGP {(selectedOrderReceipt.returnedAmount || 0).toFixed(2)}</span></div><div className="flex justify-between font-bold"><span>الصافي بعد المرتجع:</span><span>EGP {(selectedOrderReceipt.total - (selectedOrderReceipt.returnedAmount || 0)).toFixed(2)}</span></div></>}
+              {selectedOrderReceipt.paymentMethod === 'DEFERRED' && <><div className="flex justify-between"><span>إجمالي السداد حتى الآن:</span><span>EGP {((selectedOrderReceipt.creditPayments || []).reduce((sum, p) => sum + p.amountCents, 0) / 100).toFixed(2)}</span></div><div className="flex justify-between font-bold"><span>المتبقي آجل حاليا:</span><span>EGP {Math.max(0, selectedOrderReceipt.total - (selectedOrderReceipt.returnedAmount || 0) - (selectedOrderReceipt.creditPayments || []).reduce((sum, p) => sum + p.amountCents, 0) / 100).toFixed(2)}</span></div></>}
             </div>
 
             {/* Print & Close Buttons */}

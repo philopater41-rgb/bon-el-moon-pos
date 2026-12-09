@@ -30,6 +30,7 @@ interface SyncOrder {
   customerName?: string | null;
   orderType: string; // "DINE_IN" | "TAKEAWAY"
   paymentMethod: string; // "CASH" | "VISA" | "INSTAPAY" | "VODAFONE_CASH" | "CASH_OUT"
+  initialPayment?: { amountCents: number; paymentMethod: string };
   cashOutAmount?: number;
   cashOutFee?: number;
   status: string; // "COMPLETED" | "CANCELLED" | "REFUNDED"
@@ -61,6 +62,10 @@ export async function POST(request: Request) {
     for (const order of orders) {
       try {
         if (!validPaymentMethods.includes(order.paymentMethod)) throw new Error('طريقة الدفع غير صالحة');
+        if (order.initialPayment) {
+          const payment = order.initialPayment;
+          if (order.paymentMethod !== 'DEFERRED' || order.status !== 'COMPLETED' || !Number.isSafeInteger(payment.amountCents) || payment.amountCents <= 0 || !Number.isFinite(order.total) || payment.amountCents >= Math.round(order.total * 100) || !['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH'].includes(payment.paymentMethod)) throw new Error('مبلغ الدفعة الأولى أو طريقة الدفع غير صالحة');
+        }
         if (order.paymentMethod === 'DEFERRED') {
           if (!order.customerId) throw new Error('البيع الآجل يتطلب عميلًا مسجلًا');
           try { await prisma.creditPayment.findFirst({ select: { id: true } }); } catch { throw new Error('الآجل غير متاح؛ يلزم تجهيز قاعدة البيانات'); }
@@ -74,6 +79,10 @@ export async function POST(request: Request) {
         });
 
         if (existing) {
+          if (order.initialPayment) {
+            const payment = await prisma.creditPayment.findUnique({ where: { id: `initial:${order.id}` } });
+            if (!payment || payment.orderId !== order.id || payment.amountCents !== order.initialPayment.amountCents || payment.paymentMethod !== order.initialPayment.paymentMethod || existing.paymentMethod !== 'DEFERRED') throw new Error('بيانات الدفعة لا تطابق الفاتورة المحفوظة؛ راجعها');
+          }
           syncedIds.push(order.id);
           continue; // Already synced
         }
@@ -93,6 +102,10 @@ export async function POST(request: Request) {
 
           // 2a. Validate and sanitize foreign keys to prevent P2003 constraints
           let finalShiftId = order.shiftId;
+          if (order.paymentMethod === 'DEFERRED') {
+            const locked = await tx.shift.updateMany({ where: { id: finalShiftId, closedAt: null }, data: { floatCash: { increment: 0 } } });
+            if (!locked.count) throw new Error('يلزم وردية مفتوحة لتسجيل الآجل');
+          }
           const shiftExists = await tx.shift.findUnique({ where: { id: finalShiftId } });
           if (!shiftExists) {
             // Find existing open shift in DB
@@ -224,6 +237,8 @@ export async function POST(request: Request) {
               },
             },
           });
+
+          if (order.initialPayment) await tx.creditPayment.create({ data: { id: `initial:${order.id}`, orderId: order.id, shiftId: finalShiftId, amountCents: order.initialPayment.amountCents, paymentMethod: order.initialPayment.paymentMethod, kind: 'PAYMENT' } });
 
           // Only perform inventory deduction if order is COMPLETED
           if (order.status === 'COMPLETED') {

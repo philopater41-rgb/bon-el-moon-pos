@@ -161,6 +161,8 @@ export default function POSPage() {
 
   // Payment Method selection & Cashout
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('CASH');
+  const [initialCreditAmount, setInitialCreditAmount] = useState('');
+  const [initialCreditMethod, setInitialCreditMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH'>('CASH');
   const [cashOutAmount, setCashOutAmount] = useState('');
   const [cashOutFee, setCashOutFee] = useState('0');
   const cashOutValue = Number(cashOutAmount);
@@ -191,7 +193,8 @@ export default function POSPage() {
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
   const [correctionLineId, setCorrectionLineId] = useState('');
   const [replacementItemId, setReplacementItemId] = useState('');
-  const [correctPaymentMethod, setCorrectPaymentMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH'>('CASH');
+  const [correctPaymentMethod, setCorrectPaymentMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH' | 'DEFERRED'>('CASH');
+  const [correctionPaidAmount, setCorrectionPaidAmount] = useState('');
   const [returnReason, setReturnReason] = useState('طلب العميل');
   const [returnRestock, setReturnRestock] = useState(true);
   const [creditReturnMethod, setCreditReturnMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH'>('CASH');
@@ -837,6 +840,12 @@ export default function POSPage() {
       triggerAlert('error', 'البيع الآجل يتطلب عميلًا مسجلًا والاتصال بالخادم.');
       return;
     }
+    const initialCredit = initialCreditAmount.trim() === '' ? 0 : Number(initialCreditAmount);
+    const initialCents = Math.round(initialCredit * 100);
+    if (!uncertainOrder && paymentMethod === 'DEFERRED' && (!Number.isFinite(initialCredit) || !Number.isSafeInteger(initialCents) || initialCredit < 0 || Math.abs(initialCredit * 100 - initialCents) > 1e-7 || (initialCents > 0 && initialCents >= Math.round(cart.total * 100)))) {
+      triggerAlert('error', 'الدفعة الأولى يجب أن تكون أقل من إجمالي الفاتورة وبحد أقصى منزلتين عشريتين. للسداد الكامل اختر طريقة دفع عادية.');
+      return;
+    }
 
     if (!activeShift) {
       triggerAlert('error', 'مفيش شفت مفتوح حالياً. لازم تفتح الشفت الأول.');
@@ -867,6 +876,7 @@ export default function POSPage() {
         customerName: clientCustomer?.name || null,
         orderType: cart.orderType,
         paymentMethod,
+        ...(paymentMethod === 'DEFERRED' && initialCents > 0 ? { initialPayment: { amountCents: initialCents, paymentMethod: initialCreditMethod } } : {}),
         cashOutAmount: isCashOut ? cOutAmt : undefined,
         cashOutFee: isCashOut ? cOutFee : undefined,
         status: 'COMPLETED',
@@ -910,7 +920,7 @@ export default function POSPage() {
         try { result = await response.json(); } catch { confirmingOrderRef.current = false; setConfirmingOrder(false); setVerificationMessage('رد الخادم غير واضح. أعد المحاولة للتحقق من نفس الفاتورة.'); return; }
         if (!response.ok || !result.syncedIds?.includes(newOrder.id)) {
           const message = result.errors?.[0]?.message || 'تعذر التأكد من الفاتورة؛ أعد المحاولة بنفس الفاتورة.';
-          if (response.ok && (message.includes('المخزون غير كاف') || message.includes('كمية الصنف غير صالحة'))) { localStorage.removeItem('bon_uncertain_stock_order'); localStorage.removeItem('bon_uncertain_print'); setUncertainOrder(null); void loadPOSData(); triggerAlert('error', message); } else { setVerificationMessage(message); }
+          if (response.ok && ['المخزون غير كاف', 'كمية الصنف غير صالحة', 'مبلغ الدفعة الأولى', 'يلزم وردية مفتوحة لتسجيل الآجل', 'البيع الآجل يتطلب'].some(reason => message.includes(reason))) { localStorage.removeItem('bon_uncertain_stock_order'); localStorage.removeItem('bon_uncertain_print'); setUncertainOrder(null); void loadPOSData(); triggerAlert('error', message); } else { setVerificationMessage(message); }
           confirmingOrderRef.current = false; setConfirmingOrder(false); return;
         }
         newOrder.syncStatus = 'SYNCED';
@@ -936,6 +946,13 @@ export default function POSPage() {
           updatedExpected.expectedCash = (updatedExpected.expectedCash || 0) - handedCash;
           updatedExpected.expectedVisa = (updatedExpected.expectedVisa || 0) + orderNet;
           updatedExpected.expectedCashOut = (updatedExpected.expectedCashOut || 0) + handedCash;
+        }
+        if (newOrder.paymentMethod === 'DEFERRED' && newOrder.initialPayment) {
+          const paid = newOrder.initialPayment.amountCents / 100;
+          if (newOrder.initialPayment.paymentMethod === 'CASH') updatedExpected.expectedCash = (updatedExpected.expectedCash || 0) + paid;
+          else if (newOrder.initialPayment.paymentMethod === 'VISA') updatedExpected.expectedVisa = (updatedExpected.expectedVisa || 0) + paid;
+          else if (newOrder.initialPayment.paymentMethod === 'INSTAPAY') updatedExpected.expectedInstaPay = (updatedExpected.expectedInstaPay || 0) + paid;
+          else updatedExpected.expectedVodafoneCash = (updatedExpected.expectedVodafoneCash || 0) + paid;
         }
         setActiveShift(updatedExpected);
       }
@@ -966,6 +983,7 @@ export default function POSPage() {
       setSelectedCustomerId('');
       setCashOutAmount('');
       setCashOutFee('0');
+      setInitialCreditAmount('');
       setPaymentMethod('CASH');
 
       // 4. Trigger print
@@ -1113,10 +1131,13 @@ export default function POSPage() {
     const order = selectedReturnOrder;
     if (order.shiftId !== activeShift.id || order.returns.length || order.returnedAmount) { triggerAlert('error', 'تصحيح الدفع متاح في وردية الفاتورة المفتوحة وقبل المرتجعات'); return; }
     if (order.paymentMethod === correctPaymentMethod) { triggerAlert('error', 'اختر طريقة دفع مختلفة'); return; }
-    if (!window.confirm(`تعديل طريقة الدفع للفاتورة ${order.receiptNumber || ''} من ${getPaymentMethodArabic(order.paymentMethod)} إلى ${getPaymentMethodArabic(correctPaymentMethod)}؟\nسيتم تعديل إجماليات الوردية دون تغيير قيمة الفاتورة.`)) return;
+    const paid = correctionPaidAmount.trim() ? Number(correctionPaidAmount) : 0;
+    const paidCents = Math.round(paid * 100);
+    if (correctPaymentMethod === 'DEFERRED' && (!order.customerId || !Number.isFinite(paid) || !Number.isSafeInteger(paidCents) || paid < 0 || Math.abs(paid * 100 - paidCents) > 1e-7 || paidCents >= Math.round(order.total * 100))) { triggerAlert('error', 'يلزم عميل مسجل ومبلغ مدفوع أقل من الإجمالي لتحويل الفاتورة لآجل'); return; }
+    if (!window.confirm(`تعديل طريقة الدفع للفاتورة ${order.receiptNumber || ''} من ${getPaymentMethodArabic(order.paymentMethod)} إلى ${getPaymentMethodArabic(correctPaymentMethod)}؟${correctPaymentMethod === 'DEFERRED' ? `\nالمدفوع فعلياً ${paid.toFixed(2)} ج والباقي ${(order.total - paid).toFixed(2)} ج آجل.` : ''}\nسيتم تعديل إجماليات الوردية دون تغيير قيمة الفاتورة.`)) return;
     setSubmittingReturn(true);
     try {
-      const response = await fetch(`/api/sales-orders/${order.id}/payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shiftId: activeShift.id, expectedMethod: order.paymentMethod, paymentMethod: correctPaymentMethod, expectedTotal: order.total }) });
+      const response = await fetch(`/api/sales-orders/${order.id}/payment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shiftId: activeShift.id, expectedMethod: order.paymentMethod, paymentMethod: correctPaymentMethod, expectedTotal: order.total, ...(correctPaymentMethod === 'DEFERRED' ? { paidNowCents: paidCents } : {}) }) });
       const data = await response.json();
       if (!response.ok) { triggerAlert('error', data.error || 'تعذر تعديل طريقة الدفع'); return; }
       setSelectedReturnOrder(null); setShowReturnModal(false);
@@ -1339,6 +1360,7 @@ export default function POSPage() {
               </tr>
             )}
             <tr className="receipt-final-total"><th>المطلوب دفعه:</th><td>{receiptOrder.total.toFixed(2)}</td></tr>
+            {receiptOrder.paymentMethod === 'DEFERRED' && <><tr><th>المدفوع الآن{receiptOrder.initialPayment ? ` (${getPaymentMethodArabic(receiptOrder.initialPayment.paymentMethod)})` : ''}:</th><td>{((receiptOrder.initialPayment?.amountCents || 0) / 100).toFixed(2)}</td></tr><tr><th>المتبقي آجل:</th><td>{(receiptOrder.total - (receiptOrder.initialPayment?.amountCents || 0) / 100).toFixed(2)}</td></tr></>}
           </tbody>
         </table>
 
@@ -1941,6 +1963,8 @@ export default function POSPage() {
                   </button>
                 </div>
 
+                {paymentMethod === 'DEFERRED' && <div className="p-2 rounded-lg border border-amber-500/30 space-y-1.5"><label className="text-xs text-amber-200 block">المدفوع الآن (اختياري)<input aria-label="الدفعة الأولى" type="number" min="0" step="0.01" value={initialCreditAmount} onChange={e => setInitialCreditAmount(e.target.value)} placeholder="0" className="block w-full rounded bg-slate-900 border border-white/10 p-1.5 text-white" /></label><label className="text-xs text-gray-300 block">طريقة دفع المبلغ الآن<select aria-label="طريقة الدفعة الأولى" value={initialCreditMethod} onChange={e => setInitialCreditMethod(e.target.value as typeof initialCreditMethod)} className="block w-full rounded bg-slate-900 border border-white/10 p-1.5 text-white"><option value="CASH">كاش</option><option value="VISA">فيزا</option><option value="INSTAPAY">إنستا باي</option><option value="VODAFONE_CASH">فودافون كاش</option></select></label><p className="text-xs text-amber-200">المتبقي آجل: {Math.max(0, (cart?.total || 0) - (Number(initialCreditAmount) || 0)).toFixed(2)} ج</p></div>}
+
                 {paymentMethod === 'CASH_OUT' && (
                   <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-lg space-y-2">
                     <p className="text-[11px] text-amber-300">سحب نقدية وإعطاء العميل كاش مقابل السحب بالفيزا</p>
@@ -2079,7 +2103,7 @@ export default function POSPage() {
                     {recentCompletedOrders.map((ord) => (
                         <div
                           key={ord.id}
-                          onClick={() => { setReturnQuantities({}); setReturnRestock(ord.items.every(line => Array.isArray(line.stockSnapshot))); setCorrectPaymentMethod(['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH'].includes(ord.paymentMethod) ? ord.paymentMethod as typeof correctPaymentMethod : 'CASH'); setSelectedReturnOrder(ord); }}
+                          onClick={() => { setReturnQuantities({}); setReturnRestock(ord.items.every(line => Array.isArray(line.stockSnapshot))); setCorrectPaymentMethod(['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH'].includes(ord.paymentMethod) ? ord.paymentMethod as typeof correctPaymentMethod : 'CASH'); setCorrectionPaidAmount(''); setSelectedReturnOrder(ord); }}
                           className="p-3 bg-slate-900/60 hover:bg-white/5 border border-white/5 rounded-xl flex items-center justify-between cursor-pointer transition-all flex-row-reverse"
                         >
                           <div className="text-right">
@@ -2123,8 +2147,9 @@ export default function POSPage() {
 
                   <div className="rounded-xl border border-amber-500/30 p-3 space-y-2">
                     <p className="text-xs text-amber-300">تصحيح طريقة الدفع (فواتير الوردية المفتوحة قبل المرتجعات)</p>
-                    <p className="text-xs text-gray-300">المسجل: {getPaymentMethodArabic(selectedReturnOrder.paymentMethod)}. اختر وسيلة الدفع الفعلية؛ التصحيح يعدّل التسجيل ولا ينقل أموالاً. الآجل والكاش آوت لهما إجراءات منفصلة.</p>
-                    <select aria-label="طريقة الدفع الصحيحة" value={correctPaymentMethod} onChange={e => setCorrectPaymentMethod(e.target.value as typeof correctPaymentMethod)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="CASH">كاش</option><option value="VISA">فيزا</option><option value="INSTAPAY">إنستا باي</option><option value="VODAFONE_CASH">فودافون كاش</option></select>
+                    <p className="text-xs text-gray-300">المسجل: {getPaymentMethodArabic(selectedReturnOrder.paymentMethod)}. التصحيح يعدّل التسجيل ولا ينقل أموالاً. للتحويل لآجل يلزم عميل مسجل على الفاتورة.</p>
+                    <select aria-label="طريقة الدفع الصحيحة" value={correctPaymentMethod} onChange={e => setCorrectPaymentMethod(e.target.value as typeof correctPaymentMethod)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="CASH">كاش</option><option value="VISA">فيزا</option><option value="INSTAPAY">إنستا باي</option><option value="VODAFONE_CASH">فودافون كاش</option><option value="DEFERRED">جزء مدفوع والباقي آجل</option></select>
+                    {correctPaymentMethod === 'DEFERRED' && <label className="block text-xs text-amber-200">المبلغ المدفوع فعلياً بطريقة الدفع الأصلية<input aria-label="المدفوع قبل الآجل" type="number" min="0" step="0.01" value={correctionPaidAmount} onChange={e => setCorrectionPaidAmount(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-900 p-2 text-white" /><span>المتبقي آجل: {Math.max(0, selectedReturnOrder.total - (Number(correctionPaidAmount) || 0)).toFixed(2)} ج</span></label>}
                     <button type="button" disabled={submittingReturn || !activeShift || selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length > 0 || !['CASH','VISA','INSTAPAY','VODAFONE_CASH'].includes(selectedReturnOrder.paymentMethod) || correctPaymentMethod === selectedReturnOrder.paymentMethod} onClick={() => void handleCorrectPayment()} className="rounded-lg bg-amber-700 px-3 py-2 text-xs text-white disabled:opacity-40">تصحيح طريقة الدفع</button>
                   </div>
 
@@ -2197,6 +2222,7 @@ export default function POSPage() {
                   <span>طريقة الدفع</span>
                   <span className="font-bold text-white">{getPaymentMethodArabic(paymentMethod)}</span>
                 </div>
+                {paymentMethod === 'DEFERRED' && <div className="text-xs text-amber-200">المدفوع الآن: {(Number(initialCreditAmount) || 0).toFixed(2)} ج — المتبقي آجل: {Math.max(0, cart.total - (Number(initialCreditAmount) || 0)).toFixed(2)} ج</div>}
                 {selectedCustomerId && (
                   <div className="flex justify-between text-xs text-gray-300 flex-row-reverse">
                     <span>العميل</span>
