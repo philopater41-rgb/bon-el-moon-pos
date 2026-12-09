@@ -49,6 +49,7 @@ export async function GET() {
                 name: true,
                 price: true,
                 cost: true,
+                operatingCost: true,
                 recipe: {
                   include: {
                     rawMaterial: {
@@ -198,6 +199,7 @@ export async function GET() {
         } else if (oi.item && typeof oi.item.cost === 'number' && oi.item.cost > 0) {
           itemUnitCost = oi.item.cost;
         }
+        itemUnitCost += oi.item.operatingCost;
         orderCost += itemUnitCost * oi.qty;
       }
       return orderCost;

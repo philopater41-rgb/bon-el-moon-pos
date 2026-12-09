@@ -54,6 +54,7 @@ export async function GET(request: Request) {
         qty: number;
         item?: {
           cost?: number;
+          operatingCost?: number;
           recipe?: Array<{
             quantity: number;
             rawMaterial: {
@@ -81,6 +82,7 @@ export async function GET(request: Request) {
         } else if (oi.item && typeof oi.item.cost === 'number' && oi.item.cost > 0) {
           itemUnitCost = oi.item.cost;
         }
+        itemUnitCost += oi.item?.operatingCost || 0;
         orderCost += itemUnitCost * oi.qty;
       }
       return orderCost;
@@ -129,6 +131,7 @@ export async function GET(request: Request) {
                     name: true,
                     price: true,
                     cost: true,
+                    operatingCost: true,
                     recipe: {
                       include: {
                         rawMaterial: {
@@ -254,6 +257,7 @@ export async function GET(request: Request) {
               item: {
                 select: {
                   cost: true,
+                  operatingCost: true,
                   recipe: {
                     select: {
                       quantity: true,

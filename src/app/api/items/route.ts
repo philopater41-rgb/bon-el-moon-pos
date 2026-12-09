@@ -35,11 +35,13 @@ export async function GET() {
 // POST: Create a new menu item with optional recipe ingredients
 export async function POST(request: Request) {
   try {
-    const { name, price, cost, categoryName, recipe, barcode, stock } = await request.json();
+    const { name, price, cost, operatingCost, categoryName, recipe, barcode, stock } = await request.json();
     const itemName = typeof name === 'string' ? name.trim() : '';
     const normalizedCategoryName = typeof categoryName === 'string' ? categoryName.trim() : '';
     const parsedPrice = Number(price);
     const parsedCost = Number(cost) || 0;
+    const parsedOperatingCost = Number(operatingCost ?? 0);
+    if (!Number.isFinite(parsedOperatingCost) || parsedOperatingCost < 0) return NextResponse.json({ error: 'تكلفة التشغيل غير صالحة' }, { status: 400 });
 
     if (!itemName || !normalizedCategoryName || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
       return NextResponse.json({ error: 'اسم الصنف والقسم والسعر الصحيح مطلوبون.' }, { status: 400 });
@@ -69,6 +71,7 @@ export async function POST(request: Request) {
           name: itemName,
           price: parsedPrice,
           cost: parsedCost,
+          operatingCost: parsedOperatingCost,
           categoryId: category.id,
           isActive: true,
         },
@@ -124,7 +127,7 @@ export async function POST(request: Request) {
 // PUT: Update an existing menu item and its recipe
 export async function PUT(request: Request) {
   try {
-    const { id, name, price, cost, categoryName, recipe, barcode, stock, stockMode } = await request.json();
+    const { id, name, price, cost, operatingCost, categoryName, recipe, barcode, stock, stockMode } = await request.json();
     if (!id) {
       return NextResponse.json({ error: 'معرّف الصنف مطلوب.' }, { status: 400 });
     }
@@ -133,6 +136,8 @@ export async function PUT(request: Request) {
     const normalizedCategoryName = typeof categoryName === 'string' ? categoryName.trim() : '';
     const parsedPrice = Number(price);
     const parsedCost = cost !== undefined ? Number(cost) : undefined;
+    const parsedOperatingCost = operatingCost === undefined ? undefined : Number(operatingCost);
+    if (parsedOperatingCost !== undefined && (!Number.isFinite(parsedOperatingCost) || parsedOperatingCost < 0)) return NextResponse.json({ error: 'تكلفة التشغيل غير صالحة' }, { status: 400 });
 
     if (!itemName || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
       return NextResponse.json({ error: 'بيانات الصنف غير صحيحة.' }, { status: 400 });
@@ -178,6 +183,7 @@ export async function PUT(request: Request) {
           name: itemName,
           ...(stockMode !== undefined ? { stockMode } : {}),
           price: parsedPrice,
+          ...(parsedOperatingCost !== undefined ? { operatingCost: parsedOperatingCost } : {}),
           ...(parsedCost !== undefined && Number.isFinite(parsedCost) ? { cost: parsedCost } : {}),
           ...(categoryId ? { categoryId } : {}),
         },

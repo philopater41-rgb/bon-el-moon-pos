@@ -138,6 +138,7 @@ export async function GET(request: Request) {
           }
 
           if (unitCost <= 0) unitCost = oi.item.cost || 0;
+          unitCost += oi.item.operatingCost;
 
           const itemTotalRevenue = oi.totalPrice;
           const itemTotalCost = unitCost * oi.qty;

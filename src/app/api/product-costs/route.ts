@@ -55,7 +55,7 @@ export async function GET() {
       });
 
       // Unit cost: recipe cost if defined, otherwise manual/direct item cost
-      const totalUnitCost = totalRecipeCost > 0 ? totalRecipeCost : (item.cost || 0);
+      const totalUnitCost = (totalRecipeCost > 0 ? totalRecipeCost : (item.cost || 0)) + item.operatingCost;
 
       const trackedRecipe = item.recipe.find(r => r.rawMaterial.name.endsWith(itemStockMarker(item.id)));
       const tracked = trackedRecipe?.rawMaterial;
@@ -79,6 +79,7 @@ export async function GET() {
         categoryName: item.category?.name || 'عام',
         price: item.price,
         cost: item.cost || 0,
+        operatingCost: item.operatingCost,
         unitCost: Number(totalUnitCost.toFixed(2)),
         profitPerUnit: Number(profitPerUnit.toFixed(2)),
         profitMarginPct: Number(profitMarginPct.toFixed(1)),

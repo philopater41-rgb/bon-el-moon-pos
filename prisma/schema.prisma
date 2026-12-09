@@ -35,6 +35,7 @@ model Item {
   name        String
   price       Float
   cost        Float    @default(0.0)
+  operatingCost Float   @default(0.0) // Additional cost per sale unit; never deducted from inventory
   isActive    Boolean  @default(true)
   stockMode   String   @default("RECIPE")
   categoryId  String

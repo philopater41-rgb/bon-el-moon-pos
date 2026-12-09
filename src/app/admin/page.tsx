@@ -103,6 +103,7 @@ interface ProductCostItem {
   categoryName: string;
   price: number;
   cost?: number;
+  operatingCost?: number;
   unitCost: number;
   profitPerUnit: number;
   profitMarginPct: number;
@@ -237,6 +238,7 @@ export default function AdminPage() {
   const [importBusy, setImportBusy] = useState(false);
   const [newItemCategory, setNewItemCategory] = useState('');
   const [newItemCost, setNewItemCost] = useState('');
+  const [newOperatingCost, setNewOperatingCost] = useState('');
   const [newItemPrice, setNewItemPrice] = useState('');
   const [newItemMargin, setNewItemMargin] = useState('');
   const [showNewItemRecipeSection, setShowNewItemRecipeSection] = useState(false);
@@ -258,6 +260,7 @@ export default function AdminPage() {
   const [editStockMin, setEditStockMin] = useState('0');
   const [editItemCategory, setEditItemCategory] = useState('');
   const [editItemCost, setEditItemCost] = useState('');
+  const [editOperatingCost, setEditOperatingCost] = useState('');
   const [editItemPrice, setEditItemPrice] = useState('');
   const [editItemMargin, setEditItemMargin] = useState('');
   const [showEditItemRecipeSection, setShowEditItemRecipeSection] = useState(false);
@@ -1002,7 +1005,7 @@ export default function AdminPage() {
   // The editable percentage is profit as a percentage of cost.
   const handleNewCostChange = (value: string) => {
     setNewItemCost(value);
-    const cost = parseFloat(value), price = parseFloat(newItemPrice), percent = parseFloat(newItemMargin);
+    const cost = (parseFloat(value) + (parseFloat(newOperatingCost) || 0)), price = parseFloat(newItemPrice), percent = parseFloat(newItemMargin);
     const markup = markupPercent(cost, price);
     if (markup !== null) setNewItemMargin(markup.toFixed(1));
     else if (!Number.isFinite(price)) { const calculated = priceFromMarkup(cost, percent); if (calculated !== null) setNewItemPrice(calculated.toFixed(2)); }
@@ -1010,21 +1013,21 @@ export default function AdminPage() {
   };
   const handleNewPriceChange = (value: string) => {
     setNewItemPrice(value);
-    const price = parseFloat(value), cost = parseFloat(newItemCost), percent = parseFloat(newItemMargin);
+    const price = parseFloat(value), cost = parseFloat(newItemCost) + (parseFloat(newOperatingCost) || 0), percent = parseFloat(newItemMargin);
     const markup = markupPercent(cost, price);
     if (markup !== null) setNewItemMargin(markup.toFixed(1));
-    else if (!Number.isFinite(cost)) { const calculated = costFromMarkup(price, percent); if (calculated !== null) setNewItemCost(calculated.toFixed(2)); }
+    else if (!Number.isFinite(cost)) { const calculated = costFromMarkup(price, percent); if (calculated !== null) setNewItemCost(Math.max(0, calculated - (parseFloat(newOperatingCost) || 0)).toFixed(2)); }
     else setNewItemMargin('');
   };
   const handleNewMarginChange = (value: string) => {
     setNewItemMargin(value);
-    const percent = parseFloat(value), cost = parseFloat(newItemCost), price = parseFloat(newItemPrice);
+    const percent = parseFloat(value), cost = parseFloat(newItemCost) + (parseFloat(newOperatingCost) || 0), price = parseFloat(newItemPrice);
     if (Number.isFinite(cost)) { const calculated = priceFromMarkup(cost, percent); if (calculated !== null) setNewItemPrice(calculated.toFixed(2)); }
-    else { const calculated = costFromMarkup(price, percent); if (calculated !== null) setNewItemCost(calculated.toFixed(2)); }
+    else { const calculated = costFromMarkup(price, percent); if (calculated !== null) setNewItemCost(Math.max(0, calculated - (parseFloat(newOperatingCost) || 0)).toFixed(2)); }
   };
   const handleEditCostChange = (value: string) => {
     setEditItemCost(value);
-    const cost = parseFloat(value), price = parseFloat(editItemPrice), percent = parseFloat(editItemMargin);
+    const cost = (parseFloat(value) + (parseFloat(editOperatingCost) || 0)), price = parseFloat(editItemPrice), percent = parseFloat(editItemMargin);
     const markup = markupPercent(cost, price);
     if (markup !== null) setEditItemMargin(markup.toFixed(1));
     else if (!Number.isFinite(price)) { const calculated = priceFromMarkup(cost, percent); if (calculated !== null) setEditItemPrice(calculated.toFixed(2)); }
@@ -1032,17 +1035,17 @@ export default function AdminPage() {
   };
   const handleEditPriceChange = (value: string) => {
     setEditItemPrice(value);
-    const price = parseFloat(value), cost = parseFloat(editItemCost), percent = parseFloat(editItemMargin);
+    const price = parseFloat(value), cost = parseFloat(editItemCost) + (parseFloat(editOperatingCost) || 0), percent = parseFloat(editItemMargin);
     const markup = markupPercent(cost, price);
     if (markup !== null) setEditItemMargin(markup.toFixed(1));
-    else if (!Number.isFinite(cost)) { const calculated = costFromMarkup(price, percent); if (calculated !== null) setEditItemCost(calculated.toFixed(2)); }
+    else if (!Number.isFinite(cost)) { const calculated = costFromMarkup(price, percent); if (calculated !== null) setEditItemCost(Math.max(0, calculated - (parseFloat(editOperatingCost) || 0)).toFixed(2)); }
     else setEditItemMargin('');
   };
   const handleEditMarginChange = (value: string) => {
     setEditItemMargin(value);
-    const percent = parseFloat(value), cost = parseFloat(editItemCost), price = parseFloat(editItemPrice);
+    const percent = parseFloat(value), cost = parseFloat(editItemCost) + (parseFloat(editOperatingCost) || 0), price = parseFloat(editItemPrice);
     if (Number.isFinite(cost)) { const calculated = priceFromMarkup(cost, percent); if (calculated !== null) setEditItemPrice(calculated.toFixed(2)); }
-    else { const calculated = costFromMarkup(price, percent); if (calculated !== null) setEditItemCost(calculated.toFixed(2)); }
+    else { const calculated = costFromMarkup(price, percent); if (calculated !== null) setEditItemCost(Math.max(0, calculated - (parseFloat(editOperatingCost) || 0)).toFixed(2)); }
   };
 
   const handleImportItems = async (commit: boolean) => {
@@ -1083,6 +1086,7 @@ export default function AdminPage() {
           ...(newStockQty !== '' ? { stock: { quantity: newStockQty, unit: newStockUnit, minimum: newStockMin } } : {}),
           price: parseFloat(newItemPrice) || 0,
           cost: parseFloat(newItemCost) || 0,
+          operatingCost: parseFloat(newOperatingCost) || 0,
           categoryName: newItemCategory.trim(),
           recipe: validRecipe,
         }),
@@ -1096,6 +1100,7 @@ export default function AdminPage() {
       setNewStockQty(''); setNewStockUnit('unit'); setNewStockMin('0');
       setNewItemCategory('');
       setNewItemCost('');
+      setNewOperatingCost('');
       setNewItemPrice('');
       setNewItemMargin('');
       setShowNewItemRecipeSection(false);
@@ -1120,9 +1125,10 @@ export default function AdminPage() {
     setEditStockMin(String(item.stock?.minimum ?? 0));
     setEditItemCategory(item.categoryName);
     setEditItemPrice(item.price.toString());
-    const effectiveCost = item.cost || item.unitCost || 0;
+    setEditOperatingCost(String(item.operatingCost || 0));
+    const effectiveCost = item.hasRecipe ? Math.max(0, item.unitCost - (item.operatingCost || 0)) : (item.cost || 0);
     setEditItemCost(effectiveCost > 0 ? effectiveCost.toString() : '');
-    const margin = markupPercent(effectiveCost, item.price);
+    const margin = markupPercent(effectiveCost + (item.operatingCost || 0), item.price);
     setEditItemMargin(margin === null ? '' : margin.toFixed(1));
     setShowEditItemRecipeSection(item.hasRecipe);
     const preloaded = (item.ingredients || [])
@@ -1192,6 +1198,7 @@ export default function AdminPage() {
           ...(editStockQty !== '' && (!selectedItemToEdit?.stock || Number(editStockQty) !== selectedItemToEdit.stock.quantity || Number(editStockMin) !== selectedItemToEdit.stock.minimum) ? { stock: { quantity: editStockQty, unit: editStockUnit, minimum: editStockMin, ...(selectedItemToEdit?.stock ? { expected: selectedItemToEdit.stock.quantity } : {}) } } : {}),
           price: parseFloat(editItemPrice) || 0,
           cost: parseFloat(editItemCost) || 0,
+          operatingCost: parseFloat(editOperatingCost) || 0,
           categoryName: editItemCategory.trim(),
           recipe: validRecipe,
         }),
@@ -3546,7 +3553,7 @@ export default function AdminPage() {
 
       {/* MODALS: Add Menu Item with Pricing Calculator & Optional Recipe */}
       {showAddItemModal && (() => {
-        const c = parseFloat(newItemCost);
+        const c = (parseFloat(newItemCost) || 0) + (parseFloat(newOperatingCost) || 0);
         const p = parseFloat(newItemPrice);
         const profit = (p || 0) - (c || 0);
         const margin = markupPercent(c, p);
@@ -3692,6 +3699,8 @@ export default function AdminPage() {
                     </div>
                   </div>
                 </div>
+
+                <div className="rounded-xl border border-amber-500/30 p-3 space-y-2"><label className="block text-xs text-gray-200">تكلفة تشغيل إضافية بالجنيه لكل وحدة بيع (كجم أو قطعة)<input aria-label="تكلفة تشغيل إضافية" type="number" min="0" step="any" value={newOperatingCost} onChange={e => { setNewOperatingCost(e.target.value); const markup = markupPercent((parseFloat(newItemCost) || 0) + (parseFloat(e.target.value) || 0), parseFloat(newItemPrice)); setNewItemMargin(markup === null ? '' : markup.toFixed(1)); }} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" placeholder="0" /></label><p className="text-xs text-gray-400">تضاف للتكلفة والربح ولا تخصم من المخزون. التقارير تستخدم تكلفة الصنف الحالية وقد تتغير أرباح المبيعات السابقة. احذف مصروف التشغيل القديم من خامات الوصفة بعد مراجعتها حتى لا يحسب مرتين.</p></div>
 
                 {/* Optional Recipe Section */}
                 <div className="bg-slate-900/60 rounded-2xl p-4 border border-white/5 space-y-3">
@@ -3886,7 +3895,7 @@ export default function AdminPage() {
 
       {/* MODALS: Edit Menu Item with Pricing Calculator & Optional Recipe */}
       {showEditItemModal && selectedItemToEdit && (() => {
-        const c = parseFloat(editItemCost);
+        const c = (parseFloat(editItemCost) || 0) + (parseFloat(editOperatingCost) || 0);
         const p = parseFloat(editItemPrice);
         const profit = (p || 0) - (c || 0);
         const margin = markupPercent(c, p);
@@ -4033,6 +4042,8 @@ export default function AdminPage() {
                     </div>
                   </div>
                 </div>
+
+                <div className="rounded-xl border border-amber-500/30 p-3 space-y-2"><label className="block text-xs text-gray-200">تكلفة تشغيل إضافية بالجنيه لكل وحدة بيع (كجم أو قطعة)<input aria-label="تكلفة تشغيل إضافية" type="number" min="0" step="any" value={editOperatingCost} onChange={e => { setEditOperatingCost(e.target.value); const markup = markupPercent((parseFloat(editItemCost) || 0) + (parseFloat(e.target.value) || 0), parseFloat(editItemPrice)); setEditItemMargin(markup === null ? '' : markup.toFixed(1)); }} className="mt-1 w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-white" placeholder="0" /></label><p className="text-xs text-gray-400">تضاف للتكلفة والربح ولا تخصم من المخزون. التقارير تستخدم تكلفة الصنف الحالية وقد تتغير أرباح المبيعات السابقة. احذف مصروف التشغيل القديم من خامات الوصفة بعد مراجعتها حتى لا يحسب مرتين.</p></div>
 
                 {/* Optional Recipe Section */}
                 <div className="bg-slate-900/60 rounded-2xl p-4 border border-white/5 space-y-3">

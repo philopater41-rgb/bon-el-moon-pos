@@ -13,7 +13,7 @@ export async function GET(request: Request) {
       try { returnedQty = returnedByLine(line.order.items, line.order.returns.flatMap(ret => ret.items)).get(line.id) || 0; } catch { returnedQty = null; }
       const ingredients = line.item.recipe.filter(r => !r.rawMaterial.name.endsWith(itemStockMarker(id)));
       const recipeCost = ingredients.reduce((sum,r) => sum + r.quantity * (r.rawMaterial.conversionFactor > 0 ? r.rawMaterial.costPerPurchaseUnit / r.rawMaterial.conversionFactor : 0), 0);
-      const unitCost = recipeCost > 0 ? recipeCost : line.item.cost;
+      const unitCost = (recipeCost > 0 ? recipeCost : line.item.cost) + line.item.operatingCost;
       const netQty = returnedQty === null ? null : Math.max(0, line.qty - returnedQty);
       const sumLines = line.order.items.reduce((sum,item) => sum + item.totalPrice, 0);
       const revenue = netQty === null ? null : (sumLines > 0 ? line.totalPrice * netQty / line.qty * line.order.total / sumLines : 0);
