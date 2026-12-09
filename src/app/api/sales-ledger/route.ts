@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { salesRevenue } from '@/lib/sales-math';
+import { netOrderCost } from '@/lib/net-order-cost';
 
 export async function GET(request: Request) {
   try {
@@ -50,7 +51,9 @@ export async function GET(request: Request) {
 
     // Helper: calculate recipe cost (COGS) for an order
     const calculateOrderCOGS = (order: {
+      returns: Array<{ restockItems: boolean; items: Array<{ itemId: string; quantity: number }> }>;
       items: Array<{
+        itemId: string;
         qty: number;
         item?: {
           cost?: number;
@@ -66,7 +69,7 @@ export async function GET(request: Request) {
         } | null;
       }>;
     }) => {
-      let orderCost = 0;
+      const costs: Array<{ itemId: string; qty: number; unitCost: number }> = [];
       for (const oi of order.items) {
         let itemUnitCost = 0;
         if (oi.item?.recipe && oi.item.recipe.length > 0) {
@@ -83,9 +86,9 @@ export async function GET(request: Request) {
           itemUnitCost = oi.item.cost;
         }
         itemUnitCost += oi.item?.operatingCost || 0;
-        orderCost += itemUnitCost * oi.qty;
+        costs.push({ itemId: oi.itemId, qty: oi.qty, unitCost: itemUnitCost });
       }
-      return orderCost;
+      return netOrderCost(costs, order.returns);
     };
 
     // If specific date or month is requested, return detailed orders list for that period
@@ -250,8 +253,10 @@ export async function GET(request: Request) {
           cashOutFee: true,
           paymentMethod: true,
           createdAt: true,
+          returns: { select: { restockItems: true, items: { select: { itemId: true, quantity: true } } } },
           items: {
             select: {
+              itemId: true,
               qty: true,
               totalPrice: true,
               item: {

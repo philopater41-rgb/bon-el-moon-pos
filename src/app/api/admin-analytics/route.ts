@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { salesRevenue } from '@/lib/sales-math';
+import { netOrderCost } from '@/lib/net-order-cost';
 
 export async function GET() {
   try {
@@ -41,6 +42,7 @@ export async function GET() {
       include: {
         shift: { select: { id: true, openedAt: true, cashierName: true, user: { select: { name: true } } } },
         customer: { select: { id: true, name: true, type: true } },
+        returns: { select: { restockItems: true, items: { select: { itemId: true, quantity: true } } } },
         items: {
           include: {
             item: {
@@ -183,7 +185,7 @@ export async function GET() {
 
     // 6. True Cost (COGS) calculation from recipes
     const calculateOrderCOGS = (order: typeof completedOrders[0]) => {
-      let orderCost = 0;
+      const costs: Array<{ itemId: string; qty: number; unitCost: number }> = [];
       for (const oi of order.items) {
         let itemUnitCost = 0;
         if (oi.item.recipe && oi.item.recipe.length > 0) {
@@ -200,9 +202,9 @@ export async function GET() {
           itemUnitCost = oi.item.cost;
         }
         itemUnitCost += oi.item.operatingCost;
-        orderCost += itemUnitCost * oi.qty;
+        costs.push({ itemId: oi.itemId, qty: oi.qty, unitCost: itemUnitCost });
       }
-      return orderCost;
+      return netOrderCost(costs, order.returns);
     };
 
     const todayCOGS = todayOrders.reduce((sum, o) => sum + calculateOrderCOGS(o), 0);
