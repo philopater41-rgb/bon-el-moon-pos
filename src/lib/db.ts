@@ -5,7 +5,9 @@ declare global {
 }
 
 function getPrismaClient(): PrismaClient {
-  const dbUrl = process.env.DATABASE_URL_POOLED || process.env.DATABASE_URL || 'file:dev.db';
+  // Builds may run without database credentials (for example Vercel previews).
+  // Match the generated PostgreSQL client; the placeholder is never a real database.
+  const dbUrl = process.env.DATABASE_URL_POOLED || process.env.DATABASE_URL || 'postgresql://build:build@localhost:5432/build';
 
   if (dbUrl.startsWith('postgresql:') || dbUrl.startsWith('postgres:')) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
