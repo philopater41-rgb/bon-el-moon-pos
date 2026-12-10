@@ -2006,8 +2006,8 @@ export default function AdminPage() {
                           filteredDays.map((day) => (
                             <tr
                               key={day.date}
-                              className="hover:bg-cyan-500/5 transition-colors cursor-pointer group"
-                              onClick={() => openPeriodOrders('day', day.date, day.dayNameAr)}
+                              className={`hover:bg-cyan-500/5 transition-colors cursor-pointer group ${selectedLedgerDay === day.date ? 'bg-cyan-500/10' : ''}`}
+                              onClick={() => setSelectedLedgerDay(day.date)}
                             >
                               <td className="p-3.5">
                                 <div className="flex items-center gap-2">
@@ -4727,6 +4727,7 @@ export default function AdminPage() {
                               <FileText className="w-3.5 h-3.5" />
                               <span>الإيصال</span>
                             </button>
+                            <button type="button" onClick={() => router.push(`/pos?editOrder=${encodeURIComponent(order.id)}`)} className="block mx-auto mt-2 text-cyan-300 underline text-xs">تعديل الفاتورة</button>
                           </td>
                         </tr>
                       );
@@ -4872,6 +4873,7 @@ export default function AdminPage() {
 
             {/* Print & Close Buttons */}
             <div className="flex gap-2">
+              <button type="button" onClick={() => router.push(`/pos?editOrder=${encodeURIComponent(selectedOrderReceipt.id)}`)} className="py-2.5 px-3 bg-amber-700 text-white font-bold rounded-xl text-xs">تعديل الفاتورة</button>
               <button
                 onClick={() => printAdmin('receipt')}
                 className="flex-1 py-2.5 bg-gray-900 hover:bg-black text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md transition-all"

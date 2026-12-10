@@ -234,6 +234,34 @@ export default function POSPage() {
 
   const mounted = useSyncExternalStore(subscribeHydration, getClientSnapshot, getServerSnapshot);
   useEffect(() => {
+    if (!mounted || !user) return;
+    const orderId = new URLSearchParams(window.location.search).get('editOrder');
+    if (!orderId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/sales-orders/${encodeURIComponent(orderId)}`);
+        const data = await response.json();
+        if (!response.ok || !data.order || data.order.status !== 'COMPLETED') throw new Error(data.error || 'تعذر فتح الفاتورة المكتملة');
+        if (cancelled) return;
+        // Remove the one-shot link after loading; keep it available during React's effect retry.
+        window.history.replaceState(window.history.state, '', '/pos');
+        const order: ReturnableOrder = data.order;
+        setReturnQuantities({});
+        setReturnRestock(order.items.every(line => Array.isArray(line.stockSnapshot)));
+        setCorrectPaymentMethod(['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH'].includes(order.paymentMethod) ? order.paymentMethod as typeof correctPaymentMethod : 'CASH');
+        setCorrectionPaidAmount('');
+        setCorrectionLineId('');
+        setReplacementItemId('');
+        setSelectedReturnOrder(order);
+        setShowReturnModal(true);
+      } catch (error) {
+        if (!cancelled) setAlertMsg({ type: 'error', text: error instanceof Error ? error.message : 'تعذر فتح الفاتورة' });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [mounted, user]);
+  useEffect(() => {
     // Check active shift from server
     const checkServerShift = async () => {
       try {
@@ -2080,7 +2108,7 @@ export default function POSPage() {
               <button onClick={() => setShowReturnModal(false)} className="absolute top-4 left-4 text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
               <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
                 <RotateCcw className="w-5 h-5 text-rose-400" />
-                <span>إرجاع فاتورة / مرتجع مبيعات</span>
+                <span>تعديل الفاتورة أو تسجيل مرتجع</span>
               </h3>
               <p className="text-xs text-gray-400 mb-4">ابحث في فواتير كل الأيام برقم الإيصال أو العميل أو الصنف، أو اختر تاريخ الفاتورة.</p>
 
@@ -2126,6 +2154,8 @@ export default function POSPage() {
                     </div>
                     <button onClick={() => setSelectedReturnOrder(null)} className="text-xs text-cyan-400 underline">تغيير الفاتورة</button>
                   </div>
+
+                  {(!activeShift || selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length > 0) && <p role="status" className="rounded-lg bg-amber-900/30 p-2 text-xs text-amber-200">تعديل الصنف أو طريقة الدفع متاح في وردية الفاتورة وهي مفتوحة وقبل تسجيل مرتجع. لسداد الآجل استخدم «تسجيل السداد» من سجل الفواتير.</p>}
 
                   <div>
                     <p className="text-xs text-gray-300 mb-2">حدد كمية كل صنف تريد إرجاعه (الكيلو يُكتب بالكيلو، مثل 0.25).</p>
