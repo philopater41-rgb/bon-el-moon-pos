@@ -472,6 +472,12 @@ export default function POSPage() {
     return scheduleEffect(() => { void loadPOSData(); });
   }, [loadPOSData]);
 
+  useEffect(() => {
+    const refreshWhenVisible = () => { if (document.visibilityState === 'visible' && useAppStore.getState().isOnline) void loadPOSData(); };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => document.removeEventListener('visibilitychange', refreshWhenVisible);
+  }, [loadPOSData]);
+
   // Load Cart
   const loadCart = useCallback(async (id: string, type: 'DINE_IN' | 'TAKEAWAY', tableName: string | null = null) => {
     try {
@@ -1688,6 +1694,7 @@ export default function POSPage() {
                             {item.stock.recipeOnly && <span className="block">الرصيد المسجل: {item.stock.recordedQuantity == null ? 'غير مسجل' : `${item.stock.recordedQuantity} ${({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}`} (لا يخصم)</span>}
                             <span className="block">{item.stock.recipeOnly ? 'المتاح من المكونات المشتركة' : 'الرصيد الجاهز عند آخر تحديث'}: {item.stock.quantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>
                             {item.stock.preparableQuantity !== undefined && <span className="block text-gray-400">المتاح للتحضير من المكونات المشتركة: {item.stock.preparableQuantity} {({ unit: "قطعة", kg: "كجم", g: "جرام" } as Record<string, string>)[item.stock.unit] || item.stock.unit}</span>}
+                            {item.stock.missingIngredients && item.stock.missingIngredients.length > 0 && <span className="block text-amber-300">خامات رصيدها صفر: {item.stock.missingIngredients.join('، ')}</span>}
                           </div>}
                           <div className="flex items-center justify-between w-full mt-2 flex-row-reverse">
                             <span className="text-cyan-400 font-bold text-xs">EGP {item.price.toFixed(2)}</span>

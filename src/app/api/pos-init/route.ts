@@ -56,14 +56,15 @@ export async function GET() {
           const recipeOnly = item.stockMode !== 'PREPARED' && ingredients.length > 0;
           const unit = tracked?.deductUnit || 'unit';
           const available = recipeAvailability(ingredients, unit);
+          const missingIngredients = [...new Set(ingredients.filter(ingredient => ingredient.rawMaterial.stockQty <= 0).map(ingredient => ingredient.rawMaterial.name))];
           const matches = legacyWeight(item);
           const legacy = matches.length === 1 ? matches[0] : null;
           const stock = tracked
-            ? { quantity: recipeOnly ? available : tracked.stockQty, recordedQuantity: tracked.stockQty, minimum: recipeOnly ? 0 : tracked.minStockLevel, unit, recipeOnly, ...(item.stockMode === 'PREPARED' && ingredients.length ? { preparableQuantity: available } : {}) }
+            ? { quantity: recipeOnly ? available : tracked.stockQty, recordedQuantity: tracked.stockQty, minimum: recipeOnly ? 0 : tracked.minStockLevel, unit, recipeOnly, ...(ingredients.length && missingIngredients.length ? { missingIngredients } : {}), ...(item.stockMode === 'PREPARED' && ingredients.length ? { preparableQuantity: available } : {}) }
             : legacy
               ? { quantity: legacy.stockQty / 1000, minimum: legacy.minStockLevel / 1000, unit: 'kg' }
               : ingredients.length
-                ? { quantity: available, recordedQuantity: null, minimum: 0, unit, recipeOnly: true }
+                ? { quantity: available, recordedQuantity: null, minimum: 0, unit, recipeOnly: true, ...(missingIngredients.length ? { missingIngredients } : {}) }
                 : null;
           return { id: item.id, name: item.name, price: item.price, barcode: barcodeMap?.get(item.id) || null, tracksInventory: item.recipe.length > 0 || Boolean(legacy), stock };
         }),
