@@ -17,6 +17,7 @@ interface SyncOrderItem {
   customerPriceFixed?: boolean;
   invoiceDiscountRate?: number | null;
   itemDiscountRate?: number;
+  offlineStockSnapshot?: Array<{ materialId: string; quantity: number }>;
   comment?: string | null;
   modifiers?: SyncOrderItemModifier[];
 }
@@ -25,6 +26,7 @@ interface SyncOrder {
   id: string;
   receiptNumber?: string;
   shiftId: string;
+  offlineShift?: { userId: string; cashierName: string; floatCash: number; openedAt: string };
   tableId?: string | null;
   customerId?: string | null;
   customerName?: string | null;
@@ -108,6 +110,15 @@ export async function POST(request: Request) {
           }
           const shiftExists = await tx.shift.findUnique({ where: { id: finalShiftId } });
           if (!shiftExists) {
+            if (order.offlineShift) {
+              const shift = order.offlineShift;
+              if (!finalShiftId.startsWith('offline-shift-') || !shift.cashierName?.trim() || !Number.isFinite(shift.floatCash) || shift.floatCash < 0 || !Number.isFinite(Date.parse(shift.openedAt))) throw new Error('بيانات الوردية الأوفلاين غير صالحة؛ يلزم مراجعتها');
+              const active = await tx.shift.findFirst({ where: { closedAt: null } });
+              if (active) throw new Error('توجد وردية أخرى مفتوحة؛ راجع الوردية الأوفلاين قبل المزامنة');
+              const user = await tx.user.findUnique({ where: { id: shift.userId } }) || (shift.userId === 'offline-cashier' ? await tx.user.findFirst({ where: { role: 'CASHIER', isActive: true } }) : null) || (shift.userId === 'offline-admin' ? await tx.user.findFirst({ where: { role: 'ADMIN', isActive: true } }) : null);
+              if (!user) throw new Error('مستخدم الوردية الأوفلاين غير موجود؛ يلزم مراجعتها');
+              await tx.shift.create({ data: { id: finalShiftId, userId: user.id, cashierName: shift.cashierName.trim(), openedAt: new Date(shift.openedAt), floatCash: shift.floatCash } });
+            } else {
             // Find existing open shift in DB
             const activeDbShift = await tx.shift.findFirst({
               where: { closedAt: null },
@@ -132,6 +143,7 @@ export async function POST(request: Request) {
               } else {
                 throw new Error('الوردية غير موجودة؛ لم تتم مزامنة الطلب');
               }
+            }
             }
           }
 
@@ -191,6 +203,18 @@ export async function POST(request: Request) {
             if (legacy) snapshot.push({ materialId: legacy.id, quantity: item.qty * 1000 });
             for (const mod of item.modifiers || []) for (const ing of modifierRecipes.filter(r => r.modifierId === mod.modifierId)) snapshot.push({ materialId: ing.rawMaterialId, quantity: ing.quantity * item.qty });
             if (snapshot.some(m => !Number.isFinite(m.quantity) || m.quantity < 0)) throw new Error('مقادير مخزون الصنف غير صالحة');
+            if (item.offlineStockSnapshot) {
+              const summarize = (rows: Array<{ materialId: string; quantity: number }>) => {
+                const totals = new Map<string, number>();
+                for (const row of rows) {
+                  if (typeof row.materialId !== 'string' || !Number.isFinite(row.quantity) || row.quantity < 0) throw new Error('بيانات وصفة الفاتورة غير صالحة');
+                  totals.set(row.materialId, (totals.get(row.materialId) || 0) + row.quantity);
+                }
+                return [...totals].sort(([a], [b]) => a.localeCompare(b));
+              };
+              const saved = summarize(item.offlineStockSnapshot), current = summarize(snapshot);
+              if (saved.length !== current.length || saved.some(([id, qty], index) => id !== current[index][0] || Math.abs(qty - current[index][1]) > 1e-7)) throw new Error(`تغيرت وصفة الصنف ${itemExists.name} بعد البيع دون اتصال؛ يلزم مراجعة الفاتورة قبل المزامنة`);
+            }
             sanitizedItems.push({
               id: item.id,
               itemId: validItemId,

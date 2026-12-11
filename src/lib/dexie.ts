@@ -11,6 +11,7 @@ export interface LocalItem {
   barcode?: string | null;
   stock?: { quantity: number; recordedQuantity?: number | null; preparableQuantity?: number; missingIngredients?: string[]; minimum: number; unit: string; recipeOnly?: boolean } | null;
   tracksInventory?: boolean;
+  deductions?: Array<{ materialId: string; quantity: number }>;
   price: number;
   categoryId: string;
 }
@@ -19,7 +20,10 @@ export interface LocalModifier {
   id: string;
   name: string;
   priceImpact: number;
+  deductions?: Array<{ materialId: string; quantity: number }>;
 }
+
+export interface LocalInventoryMaterial { id: string; name: string; quantity: number; unit: string }
 
 export interface LocalHall {
   id: string;
@@ -92,6 +96,7 @@ export interface LocalSalesOrder {
   id: string;
   receiptNumber: string;
   shiftId: string;
+  offlineShift?: { userId: string; cashierName: string; floatCash: number; openedAt: string };
   tableId: string | null;
   customerId?: string | null;
   customerName?: string | null;
@@ -119,6 +124,7 @@ export interface LocalSalesOrder {
     customerPriceFixed?: boolean;
     invoiceDiscountRate?: number | null;
     itemDiscountRate?: number;
+    offlineStockSnapshot?: Array<{ materialId: string; quantity: number }>;
     comment?: string | null;
     modifiers: {
       modifierId: string;
@@ -158,6 +164,7 @@ class BonElMoonOfflineDB extends Dexie {
   customers!: DexieTable<LocalCustomer, string>;
   discountReasons!: DexieTable<LocalDiscountReason, string>;
   orderReturns!: DexieTable<LocalOrderReturn, string>;
+  inventory!: DexieTable<LocalInventoryMaterial, string>;
 
   constructor() {
     super('BonElMoonOfflineDB');
@@ -182,6 +189,7 @@ class BonElMoonOfflineDB extends Dexie {
       discountReasons: 'id, reason',
       orderReturns: 'id, orderId, shiftId, syncStatus, createdAt',
     });
+    this.version(3).stores({ inventory: 'id' });
   }
 }
 

@@ -9,7 +9,7 @@ export async function GET() {
     // 1. Fetch categories with items
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const [categories, barcodeMap, modifiers, halls, customers, discountReasons, todayOrdersCount] = await Promise.all([
+    const [categories, barcodeMap, modifiers, modifierRecipes, halls, customers, discountReasons, todayOrdersCount] = await Promise.all([
     prisma.category.findMany({
       where: {
         isActive: true,
@@ -26,6 +26,7 @@ export async function GET() {
     }),
     getBarcodes(),
     prisma.modifier.findMany({ orderBy: { name: 'asc' } }),
+    prisma.recipeModifier.findMany({ include: { rawMaterial: true } }),
     prisma.hall.findMany({ where: { name: { not: 'Terrace (Outdoor)' } }, include: { tables: { orderBy: { name: 'asc' } } }, orderBy: { name: 'asc' } }),
     prisma.customer.findMany({ orderBy: { name: 'asc' }, include: { itemPrices: { select: { itemId: true, price: true } } } }),
     prisma.discountReason.findMany({ orderBy: { reason: 'asc' } }),
@@ -34,6 +35,8 @@ export async function GET() {
     const allItems = categories.flatMap(category => category.items);
     const legacyMaterials = await prisma.rawMaterial.findMany({ where: { isActive: true, purchaseUnit: 'kg', deductUnit: 'g', conversionFactor: 1000, name: { in: allItems.map(item => item.name) } } });
     const legacyWeight = (item: typeof allItems[number]) => item.recipe.length === 0 && allItems.filter(candidate => candidate.name === item.name).length === 1 ? legacyMaterials.filter(material => material.name === item.name) : [];
+    const inventory = new Map<string, { id: string; name: string; quantity: number; unit: string }>();
+    for (const material of [...allItems.flatMap(item => item.recipe.map(recipe => recipe.rawMaterial)), ...legacyMaterials, ...modifierRecipes.map(recipe => recipe.rawMaterial)]) inventory.set(material.id, { id: material.id, name: material.name.replace(/\s*\[product-stock:[^\]]+\]$/, ''), quantity: material.stockQty, unit: material.deductUnit });
 
     // خدمات ليست قائمة بيع عادية؛ تبقى آخر تبويب حتى مع إضافة أقسام جديدة.
     categories.sort((a, b) => {
@@ -59,6 +62,9 @@ export async function GET() {
           const missingIngredients = [...new Set(ingredients.filter(ingredient => ingredient.rawMaterial.stockQty <= 0).map(ingredient => ingredient.rawMaterial.name))];
           const matches = legacyWeight(item);
           const legacy = matches.length === 1 ? matches[0] : null;
+          const deductionRecipes = item.stockMode === 'PREPARED' ? item.recipe.filter(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(item.id))) : recipeOnly ? ingredients : item.recipe;
+          const deductions = deductionRecipes.map(recipe => ({ materialId: recipe.rawMaterialId, quantity: recipe.quantity }));
+          if (legacy) deductions.push({ materialId: legacy.id, quantity: 1000 });
           const stock = tracked
             ? { quantity: recipeOnly ? available : tracked.stockQty, recordedQuantity: tracked.stockQty, minimum: recipeOnly ? 0 : tracked.minStockLevel, unit, recipeOnly, ...(ingredients.length && missingIngredients.length ? { missingIngredients } : {}), ...(item.stockMode === 'PREPARED' && ingredients.length ? { preparableQuantity: available } : {}) }
             : legacy
@@ -66,10 +72,11 @@ export async function GET() {
               : ingredients.length
                 ? { quantity: available, recordedQuantity: null, minimum: 0, unit, recipeOnly: true, ...(missingIngredients.length ? { missingIngredients } : {}) }
                 : null;
-          return { id: item.id, name: item.name, price: item.price, barcode: barcodeMap?.get(item.id) || null, tracksInventory: item.recipe.length > 0 || Boolean(legacy), stock };
+          return { id: item.id, name: item.name, price: item.price, barcode: barcodeMap?.get(item.id) || null, tracksInventory: item.recipe.length > 0 || Boolean(legacy), deductions: item.stockMode === 'PREPARED' && !tracked ? undefined : deductions, stock };
         }),
       })),
-      modifiers,
+      modifiers: modifiers.map(modifier => ({ ...modifier, deductions: modifierRecipes.filter(recipe => recipe.modifierId === modifier.id).map(recipe => ({ materialId: recipe.rawMaterialId, quantity: recipe.quantity })) })),
+      inventory: [...inventory.values()],
       halls,
       customers,
       discountReasons,

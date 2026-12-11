@@ -9,6 +9,7 @@ import { createBarcodeScanner } from '@/lib/barcode-scanner';
 import { parseWeightInput, weightFromPrice } from '@/lib/weight-quantity';
 import { calculateCartPricing, finalLineTotal } from '@/lib/cart-pricing';
 import { returnedByLine } from '@/lib/return-lines';
+import { deductOfflineInventory } from '@/lib/offline-inventory';
 import {
   offlineDB,
   type LocalCategory,
@@ -41,8 +42,9 @@ const scheduleEffect = (work: () => void) => {
 };
 
 interface POSInitialization {
-  categories: Array<LocalCategory & { items: Array<Pick<LocalItem, 'id' | 'name' | 'price' | 'barcode' | 'stock' | 'tracksInventory'>> }>;
+  categories: Array<LocalCategory & { items: Array<Pick<LocalItem, 'id' | 'name' | 'price' | 'barcode' | 'stock' | 'tracksInventory' | 'deductions'>> }>;
   modifiers: LocalModifier[];
+  inventory: Array<{ id: string; name: string; quantity: number; unit: string }>;
   halls: Array<LocalHall & { tables: Array<Pick<LocalTable, 'id' | 'name' | 'status'>> }>;
   customers?: LocalCustomer[];
   discountReasons?: LocalDiscountReason[];
@@ -110,7 +112,7 @@ export default function POSPage() {
     setActiveTableId,
     logout,
   } = useAppStore();
-  const { pendingCount, syncing, triggerSync } = useOfflineSync();
+  const { pendingCount, syncing, syncError, triggerSync } = useOfflineSync();
 
   // Local state for POS data loaded from Dexie
   const [loadingPOS, setLoadingPOS] = useState(true);
@@ -358,17 +360,20 @@ export default function POSPage() {
   const loadPOSData = useCallback(async () => {
     setLoadingPOS(true);
     try {
-      if (isOnline) {
+      if (isOnline && !(await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count())) {
         const res = await fetch('/api/pos-init').catch(() => null);
         if (res?.ok) {
           const data: POSInitialization = await res.json();
 
-          await offlineDB.transaction('rw', [offlineDB.categories, offlineDB.items, offlineDB.modifiers, offlineDB.halls, offlineDB.diningTables, offlineDB.customers, offlineDB.discountReasons], async () => {
+          await offlineDB.transaction('rw', [offlineDB.categories, offlineDB.items, offlineDB.modifiers, offlineDB.halls, offlineDB.diningTables, offlineDB.customers, offlineDB.discountReasons, offlineDB.inventory, offlineDB.salesOrders], async () => {
+          if (await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count()) return;
           await offlineDB.categories.clear();
           await offlineDB.items.clear();
           await offlineDB.modifiers.clear();
           await offlineDB.halls.clear();
           await offlineDB.diningTables.clear();
+          await offlineDB.inventory.clear();
+          await offlineDB.inventory.bulkPut(data.inventory || []);
 
           if (data.customers) {
             await offlineDB.customers.clear();
@@ -384,7 +389,7 @@ export default function POSPage() {
           const allItems: LocalItem[] = [];
           data.categories.forEach((c) => {
             c.items.forEach((i) => {
-              allItems.push({ id: i.id, name: i.name, price: i.price, barcode: i.barcode, stock: i.stock, tracksInventory: i.tracksInventory, categoryId: c.id });
+              allItems.push({ id: i.id, name: i.name, price: i.price, barcode: i.barcode, stock: i.stock, tracksInventory: i.tracksInventory, deductions: i.deductions, categoryId: c.id });
             });
           });
           await offlineDB.items.bulkPut(allItems);
@@ -475,7 +480,8 @@ export default function POSPage() {
   useEffect(() => {
     const refreshWhenVisible = () => { if (document.visibilityState === 'visible' && useAppStore.getState().isOnline) void loadPOSData(); };
     document.addEventListener('visibilitychange', refreshWhenVisible);
-    return () => document.removeEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('bon-sync-completed', refreshWhenVisible);
+    return () => { document.removeEventListener('visibilitychange', refreshWhenVisible); window.removeEventListener('bon-sync-completed', refreshWhenVisible); };
   }, [loadPOSData]);
 
   // Load Cart
@@ -905,6 +911,7 @@ export default function POSPage() {
         id: orderId,
         receiptNumber: generateReceiptNumber(),
         shiftId: activeShift.id,
+        ...(activeShift.id.startsWith('offline-shift-') ? { offlineShift: { userId: activeShift.userId, cashierName: activeShift.cashierName || user?.name || 'كاشير', floatCash: activeShift.floatCash, openedAt: activeShift.openedAt } } : {}),
         tableId: cart.tableId,
         customerId: clientCustomer?.id || null,
         customerName: clientCustomer?.name || null,
@@ -938,8 +945,8 @@ export default function POSPage() {
         syncStatus: 'PENDING',
       };
 
-      const tracked = newOrder.items.some(line => items.find(item => item.id === line.itemId)?.tracksInventory !== false || line.modifiers.length > 0);
-      const mustVerify = Boolean(uncertainOrder) || tracked || (isOnline && newOrder.items.length > 0);
+      if (isOnline && !uncertainOrder && await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count()) { triggerAlert('error', 'تتم مزامنة فواتير سابقة أولاً؛ راجع الفواتير المعلقة قبل تسجيل فاتورة جديدة.'); void triggerSync(); return; }
+      const mustVerify = Boolean(uncertainOrder) || (isOnline && newOrder.items.length > 0);
       if (mustVerify) {
         if (!isOnline) { const message = 'يلزم الاتصال بالخادم لتأكيد الفاتورة ومنع بيع أكثر من المتاح.'; if (uncertainOrder) setVerificationMessage(message); else triggerAlert('error', message); return; }
         confirmingOrderRef.current = true;
@@ -960,8 +967,22 @@ export default function POSPage() {
         newOrder.syncStatus = 'SYNCED';
       }
       // Persist the confirmed order before releasing the retry lock.
+      if (!isOnline && !uncertainOrder) { confirmingOrderRef.current = true; setConfirmingOrder(true); }
       const wasAlreadyStored = (await offlineDB.salesOrders.get(newOrder.id))?.syncStatus === 'SYNCED';
-      await offlineDB.salesOrders.put(newOrder);
+      if (!isOnline && !uncertainOrder) {
+        const updatedItems = await offlineDB.transaction('rw', [offlineDB.salesOrders, offlineDB.inventory, offlineDB.items, offlineDB.modifiers, offlineDB.carts], async () => {
+          if (await offlineDB.salesOrders.get(newOrder.id)) throw new Error('الفاتورة محفوظة بالفعل؛ تحقق من الفواتير المعلقة.');
+          const [materials, localItems, localModifiers] = await Promise.all([offlineDB.inventory.toArray(), offlineDB.items.toArray(), offlineDB.modifiers.toArray()]);
+          const updated = deductOfflineInventory(materials, localItems, localModifiers, newOrder.items);
+          newOrder.items = newOrder.items.map(line => ({ ...line, offlineStockSnapshot: [...(localItems.find(item => item.id === line.itemId)?.deductions || []), ...line.modifiers.flatMap(modifier => localModifiers.find(entry => entry.id === modifier.modifierId)?.deductions || [])].map(deduction => ({ materialId: deduction.materialId, quantity: deduction.quantity * line.qty })) }));
+          await offlineDB.inventory.bulkPut(updated.materials);
+          await offlineDB.items.bulkPut(updated.items);
+          await offlineDB.salesOrders.add(newOrder);
+          await offlineDB.carts.delete(newOrder.tableId || 'takeaway');
+          return updated.items;
+        });
+        setItems(updatedItems);
+      } else await offlineDB.salesOrders.put(newOrder);
 
       // 2. Local shift statistics updates
       if (activeShift && activeShift.id === newOrder.shiftId && !wasAlreadyStored) {
@@ -1019,6 +1040,7 @@ export default function POSPage() {
       setCashOutFee('0');
       setInitialCreditAmount('');
       setPaymentMethod('CASH');
+      confirmingOrderRef.current = false; setConfirmingOrder(false);
 
       // 4. Trigger print
       if (printReceipt) {
@@ -1027,12 +1049,12 @@ export default function POSPage() {
         setTimeout(() => window.print(), 150);
       }
 
-      triggerAlert('success', 'تم حفظ الأوردر وتقفيل الحساب!');
+      triggerAlert('success', isOnline ? 'تم حفظ الأوردر وتقفيل الحساب!' : 'تم حفظ الفاتورة على هذا الجهاز وتنتظر المزامنة عند عودة الاتصال.');
       triggerSync();
     } catch (e) {
       confirmingOrderRef.current = false; setConfirmingOrder(false);
       console.error('Failed to complete order:', e);
-      triggerAlert('error', 'حصل خطأ ومقدرناش نحفظ الأوردر.');
+      triggerAlert('error', e instanceof Error ? e.message : 'حصل خطأ ومقدرناش نحفظ الأوردر.');
     }
   };
 
@@ -1495,6 +1517,7 @@ export default function POSPage() {
                 {syncing ? 'جاري المزامنة' : 'فواتير معلقة'}: {pendingCount}
               </div>
             )}
+            {syncError && <div role="alert" className="max-w-sm rounded-lg bg-rose-950 px-2 py-1 text-xs text-rose-200">{syncError} — الفاتورة محفوظة على الجهاز ولم تتم مزامنتها.</div>}
 
             {/* Returns Modal Button */}
             <button

@@ -7,6 +7,7 @@ export function useOfflineSync() {
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [syncError, setSyncError] = useState('');
 
   // A local POS server can be reachable even when the Internet is down, and
   // navigator.onLine can be true when the local server itself has stopped.
@@ -70,15 +71,17 @@ export function useOfflineSync() {
       console.log(`Syncing ${pendingOrders.length} pending orders to server...`);
 
       // Format orders to match the API expectation
-      const ordersToSync = pendingOrders.map((order) => ({
+      const ordersToSync = pendingOrders.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((order) => ({
         id: order.id,
         receiptNumber: order.receiptNumber,
         shiftId: order.shiftId,
+        offlineShift: order.offlineShift,
         tableId: order.tableId,
         customerId: order.customerId || null,
         customerName: order.customerName || null,
         orderType: order.orderType,
         paymentMethod: order.paymentMethod,
+        initialPayment: order.initialPayment,
         cashOutAmount: order.cashOutAmount || 0,
         cashOutFee: order.cashOutFee || 0,
         status: order.status,
@@ -94,10 +97,12 @@ export function useOfflineSync() {
         items: order.items,
       }));
 
+      setSyncError('');
+      for (const order of ordersToSync) {
       const res = await fetch('/api/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orders: ordersToSync }),
+        body: JSON.stringify({ orders: [order] }),
       });
 
       const data = await res.json();
@@ -109,13 +114,17 @@ export function useOfflineSync() {
           await offlineDB.salesOrders.update(id, { syncStatus: 'SYNCED' });
         }
         console.log(`Successfully synced ${syncedIds.length} orders`);
-        if (data.errors?.length) console.error('Orders waiting for correction:', data.errors);
-        window.dispatchEvent(new Event('bon-sync-completed'));
+        if (!syncedIds.includes(order.id)) { setSyncError(`الفاتورة ${order.receiptNumber}: ${data.errors?.[0]?.message || 'تعذرت المزامنة'}`); break; }
       } else {
         console.error('Batch sync endpoint failed:', data.error);
+        setSyncError(`الفاتورة ${order.receiptNumber}: ${data.error || 'تعذرت المزامنة'}`);
+        break;
       }
+      }
+      window.dispatchEvent(new Event('bon-sync-completed'));
     } catch (error) {
       console.error('Offline background sync error:', error);
+      setSyncError('تعذر الاتصال لمزامنة الفواتير المحفوظة؛ ستتم المحاولة مجدداً.');
     } finally {
       syncingRef.current = false;
       setSyncing(false);
@@ -135,6 +144,7 @@ export function useOfflineSync() {
     isOnline,
     syncing,
     pendingCount,
+    syncError,
     triggerSync,
   };
 }
