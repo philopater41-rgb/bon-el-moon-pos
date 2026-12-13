@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { cairoDayStart, nextCalendarDay } from '@/lib/cairo-date';
 
 class CreditValidationError extends Error {}
 const methods = ['CASH', 'VISA', 'INSTAPAY', 'VODAFONE_CASH'];
@@ -8,6 +9,14 @@ const cents = (value: number) => Math.round(value * 100);
 export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
+    if (params.get('payments') === '1') {
+      const date = params.get('date') || '';
+      let start: Date, end: Date;
+      try { start = cairoDayStart(date); end = cairoDayStart(nextCalendarDay(date)); }
+      catch { return NextResponse.json({ error: 'تاريخ السداد غير صالح' }, { status: 400 }); }
+      const payments = await prisma.creditPayment.findMany({ where: { createdAt: { gte: start, lt: end } }, orderBy: { createdAt: 'desc' }, include: { order: { select: { id: true, receiptNumber: true, customerName: true, total: true, returnedAmount: true, createdAt: true, customer: { select: { name: true } }, creditPayments: { select: { amountCents: true } } } } } });
+      return NextResponse.json({ payments: payments.map(payment => ({ id: payment.id, createdAt: payment.createdAt, kind: payment.kind, amountCents: payment.amountCents, paymentMethod: payment.paymentMethod, order: { id: payment.order.id, receiptNumber: payment.order.receiptNumber, customerName: payment.order.customer?.name || payment.order.customerName, total: payment.order.total, createdAt: payment.order.createdAt, outstandingCents: Math.max(0, cents(payment.order.total - payment.order.returnedAmount) - payment.order.creditPayments.reduce((sum, entry) => sum + entry.amountCents, 0)) } })) });
+    }
     const customerId = params.get('customerId');
     const openOnly = params.get('open') === '1';
     if (!customerId && !openOnly) return NextResponse.json({ error: 'العميل مطلوب' }, { status: 400 });

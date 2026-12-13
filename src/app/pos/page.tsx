@@ -312,8 +312,12 @@ export default function POSPage() {
       }
     };
     window.addEventListener('bon-sync-completed', refreshShift);
+    const refreshOnFocus = () => { if (document.visibilityState === 'visible') void refreshShift(); };
+    document.addEventListener('visibilitychange', refreshOnFocus);
+    window.addEventListener('focus', refreshOnFocus);
+    const refreshTimer = setInterval(refreshOnFocus, 15000);
     if (showCloseShift) void refreshShift();
-    return () => window.removeEventListener('bon-sync-completed', refreshShift);
+    return () => { window.removeEventListener('bon-sync-completed', refreshShift); document.removeEventListener('visibilitychange', refreshOnFocus); window.removeEventListener('focus', refreshOnFocus); clearInterval(refreshTimer); };
   }, [showCloseShift, setActiveShift]);
 
   const handleAutoFillExpected = () => {

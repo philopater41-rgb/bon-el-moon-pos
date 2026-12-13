@@ -203,6 +203,12 @@ export default function AdminPage() {
   const [customerPriceValue, setCustomerPriceValue] = useState('');
   const [customerHistory, setCustomerHistory] = useState<{ id: string; name: string; orders: OrderView[]; creditOrders: Array<{ id: string; receiptNumber: string | null; total: number; outstandingCents: number; creditPayments: Array<{ id: string; amountCents: number; kind: string; paymentMethod: string; createdAt: string }> }> } | null>(null);
   const [showOpenCredit, setShowOpenCredit] = useState(false);
+  const [showCreditPayments, setShowCreditPayments] = useState(false);
+  const [creditPaymentsDate, setCreditPaymentsDate] = useState('');
+  const [creditPaymentsLoading, setCreditPaymentsLoading] = useState(false);
+  const [creditPaymentsError, setCreditPaymentsError] = useState('');
+  const [creditPayments, setCreditPayments] = useState<Array<{ id: string; createdAt: string; kind: string; amountCents: number; paymentMethod: string; order: { id: string; receiptNumber: string | null; customerName: string | null; total: number; createdAt: string; outstandingCents: number } }>>([]);
+  const [currentDrawer, setCurrentDrawer] = useState<{ amount: number; cashierName: string } | null>(null);
   const [openCreditSearch, setOpenCreditSearch] = useState('');
   const [openCreditLoading, setOpenCreditLoading] = useState(false);
   const [openCreditError, setOpenCreditError] = useState('');
@@ -804,6 +810,19 @@ export default function AdminPage() {
 
   useEffect(() => { if (showOpenCredit && activeTab === 'invoices-ledger') return scheduleEffect(() => { void fetchOpenCredit(); }); }, [showOpenCredit, activeTab, fetchOpenCredit]);
 
+  const fetchCurrentDrawer = useCallback(async () => {
+    try { const response = await fetch('/api/shifts/active', { cache: 'no-store' }); if (!response.ok) throw new Error(); const data = await response.json(); setCurrentDrawer(data.activeShift ? { amount: data.activeShift.expectedCash, cashierName: data.activeShift.cashierName || 'كاشير' } : null); }
+    catch { setCurrentDrawer(null); }
+  }, []);
+  const fetchCreditPayments = useCallback(async (date: string) => {
+    setCreditPaymentsLoading(true); setCreditPaymentsError('');
+    try { const response = await fetch(`/api/credit?payments=1&date=${encodeURIComponent(date)}`); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'تعذر تحميل سجل السداد'); setCreditPayments(data.payments || []); }
+    catch (error) { setCreditPaymentsError(error instanceof Error ? error.message : 'تعذر تحميل سجل السداد'); }
+    finally { setCreditPaymentsLoading(false); }
+  }, []);
+  useEffect(() => { if (activeTab === 'invoices-ledger' || activeTab === 'expenses') return scheduleEffect(() => { void fetchCurrentDrawer(); }); }, [activeTab, fetchCurrentDrawer]);
+  useEffect(() => { if (showCreditPayments && activeTab === 'invoices-ledger') return scheduleEffect(() => { void fetchCreditPayments(creditPaymentsDate || selectedLedgerDay || cairoDateKey(new Date())); }); }, [showCreditPayments, activeTab, creditPaymentsDate, selectedLedgerDay, fetchCreditPayments]);
+
   const handleCreditPayment = async (orderId: string, outstandingCents: number) => {
     const existing = localStorage.getItem('bon_pending_credit_payment');
     let payload: { id: string; orderId: string; shiftId: string; amountCents: number; paymentMethod: string };
@@ -838,6 +857,8 @@ export default function AdminPage() {
       if (customer) await openCustomerHistory(customer);
       if (selectedPeriod) await openPeriodOrders(selectedPeriod.type, selectedPeriod.key, selectedPeriod.title);
       if (showOpenCredit) await fetchOpenCredit();
+      if (showCreditPayments) void fetchCreditPayments(creditPaymentsDate || selectedLedgerDay || cairoDateKey(new Date()));
+      void fetchCurrentDrawer();
       void fetchSalesLedger();
       void fetchAnalytics();
       triggerAlert('success', 'تم تسجيل السداد');
@@ -1313,6 +1334,7 @@ export default function AdminPage() {
       setShowAddAdminExpenseModal(false);
       fetchExpenses();
       fetchAnalytics();
+      void fetchCurrentDrawer();
     } catch (caught: unknown) {
       const err = caught instanceof Error ? caught : new Error(String(caught));
       triggerAlert('error', err.message || 'خطأ في تسجيل المصروف');
@@ -1329,6 +1351,7 @@ export default function AdminPage() {
         triggerAlert('success', 'تم حذف المصروف بنجاح');
         fetchExpenses();
         fetchAnalytics();
+        void fetchCurrentDrawer();
       } else {
         triggerAlert('error', 'فشل حذف المصروف');
       }
@@ -1814,6 +1837,9 @@ export default function AdminPage() {
               </div>
 
               <button type="button" onClick={() => setShowOpenCredit(value => !value)} className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2 text-sm font-bold text-amber-200">{showOpenCredit ? 'إخفاء فواتير الآجل' : 'فواتير الآجل غير المسددة'}</button>
+              <button type="button" onClick={() => setShowCreditPayments(value => !value)} className="rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2 text-sm font-bold text-cyan-200">{showCreditPayments ? 'إخفاء سجل سداد الآجل' : 'سجل سداد الآجل'}</button>
+              {showCreditPayments && <section className="glass-panel rounded-xl border border-cyan-500/30 p-4 space-y-3"><div className="flex flex-wrap justify-between items-end gap-2"><div><strong>سجل سداد الآجل</strong><p className="text-xs text-gray-400">السداد تحصيل في يوم الدفع، وربح الفاتورة محسوب في يوم البيع.</p></div><label className="text-xs">تاريخ السداد <input aria-label="تاريخ سداد الآجل" type="date" value={creditPaymentsDate || selectedLedgerDay || cairoDateKey(new Date())} onChange={e => setCreditPaymentsDate(e.target.value)} className="bg-slate-900 rounded p-2" /></label></div>{creditPaymentsLoading ? <p>جاري تحميل السداد...</p> : creditPaymentsError ? <p role="alert" className="text-rose-300">{creditPaymentsError}</p> : creditPayments.length === 0 ? <p className="text-sm text-gray-400">لا توجد حركات سداد في هذا اليوم.</p> : <div className="overflow-auto max-h-80"><table className="w-full text-right text-xs"><thead><tr><th className="p-2">التاريخ والوقت</th><th className="p-2">العميل</th><th className="p-2">الفاتورة الأصلية</th><th className="p-2">الحركة</th><th className="p-2">طريقة الدفع</th><th className="p-2">المتبقي حاليا</th></tr></thead><tbody>{creditPayments.map(payment => <tr key={payment.id} className="border-t border-white/10"><td className="p-2">{new Date(payment.createdAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}</td><td className="p-2">{payment.order.customerName || 'عميل'}</td><td className="p-2"><button type="button" className="text-cyan-300 underline" onClick={() => void fetchOrderAndOpenReceipt(payment.order.id)}>{payment.order.receiptNumber || `#${payment.order.id.slice(0, 8)}`}</button></td><td className="p-2">{payment.kind === 'PAYMENT' ? 'سداد' : 'رد للعميل'} {(Math.abs(payment.amountCents) / 100).toFixed(2)} ج</td><td className="p-2">{({ CASH: 'كاش', VISA: 'فيزا', INSTAPAY: 'إنستا باي', VODAFONE_CASH: 'فودافون كاش' } as Record<string, string>)[payment.paymentMethod] || payment.paymentMethod}</td><td className="p-2">{(payment.order.outstandingCents / 100).toFixed(2)} ج</td></tr>)}</tbody></table></div>}</section>}
+              <p className="text-xs text-gray-300">رصيد درج الوردية المفتوحة حاليا بعد المصروفات: {currentDrawer ? `${currentDrawer.amount.toFixed(2)} ج — ${currentDrawer.cashierName}` : 'لا توجد وردية مفتوحة أو تعذر التحديث'}</p>
               {showOpenCredit && <div className="glass-panel rounded-xl border border-amber-500/30 p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><strong>فواتير الآجل المفتوحة</strong><button type="button" onClick={() => void fetchOpenCredit()} className="text-xs text-cyan-300 underline">تحديث</button></div><input aria-label="بحث فواتير الآجل" value={openCreditSearch} onChange={e => setOpenCreditSearch(e.target.value)} placeholder="ابحث برقم الفاتورة أو العميل" className="w-full rounded-lg bg-slate-950 border border-white/10 p-2 text-sm" />{openCreditLoading ? <p>جاري تحميل فواتير الآجل...</p> : openCreditError ? <p role="alert" className="text-rose-300">{openCreditError}</p> : openCreditOrders.filter(order => `${order.receiptNumber || ''} ${order.customer?.name || order.customerName || ''}`.toLocaleLowerCase('ar').includes(openCreditSearch.trim().toLocaleLowerCase('ar'))).length === 0 ? <p className="text-sm text-gray-400">لا توجد فواتير آجلة مفتوحة مطابقة.</p> : <div className="space-y-2 max-h-96 overflow-auto">{openCreditOrders.filter(order => `${order.receiptNumber || ''} ${order.customer?.name || order.customerName || ''}`.toLocaleLowerCase('ar').includes(openCreditSearch.trim().toLocaleLowerCase('ar'))).map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs flex flex-wrap justify-between gap-2"><div><strong>{order.receiptNumber || 'فاتورة'}</strong> — {order.customer?.name || order.customerName || 'عميل'}<p>{new Date(order.createdAt).toLocaleDateString('ar-EG')} — إجمالي الفاتورة {order.total.toFixed(2)} ج — المتبقي <strong className="text-amber-300">{(order.outstandingCents / 100).toFixed(2)} ج</strong></p></div><button type="button" onClick={() => void handleCreditPayment(order.id, order.outstandingCents)} className="rounded-lg bg-amber-700 px-3 py-2 font-bold">تسجيل دفعة</button></div>)}</div>}</div>}
               {activeLedgerView === 'monthly' && <div className="flex flex-wrap gap-2 items-center text-xs"><label>من شهر <input type="month" value={ledgerFromMonth} onChange={e => setLedgerFromMonth(e.target.value)} className="bg-slate-900 rounded p-2" /></label><label>إلى شهر <input type="month" value={ledgerToMonth} onChange={e => setLedgerToMonth(e.target.value)} className="bg-slate-900 rounded p-2" /></label><button type="button" onClick={() => { setLedgerFromMonth(''); setLedgerToMonth(''); }} className="text-amber-300 underline">الشهر الحالي</button></div>}
               {/* Dynamic KPI Overview Cards */}
@@ -3006,6 +3032,7 @@ export default function AdminPage() {
               </div>
 
               {/* KPI Summary Cards */}
+              <p className="text-xs text-cyan-200">رصيد درج الوردية المفتوحة حاليا بعد المصروفات: {currentDrawer ? `${currentDrawer.amount.toFixed(2)} ج — ${currentDrawer.cashierName}` : 'لا توجد وردية مفتوحة أو تعذر التحديث'}</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="glass-panel p-4 rounded-2xl border border-amber-500/20 bg-gradient-to-br from-amber-950/20 to-transparent">
                   <span className="text-[11px] text-gray-400 block">مصروفات اليوم</span>
@@ -3013,7 +3040,7 @@ export default function AdminPage() {
                     <span className="text-2xl font-bold text-amber-400 font-mono">EGP {expensesTodayTotal.toFixed(2)}</span>
                     <span className="text-[10px] text-gray-400">من الدرج اليوم</span>
                   </div>
-                  <span className="text-[10px] text-gray-500 mt-1 block">تخصم تلقائياً من صافي كاش اليومية</span>
+                  <span className="text-[10px] text-gray-500 mt-1 block">تخصم من رصيد درج الوردية المفتوحة، وليس من تحصيلات المبيعات.</span>
                 </div>
 
                 <div className="glass-panel p-4 rounded-2xl border border-purple-500/20 bg-gradient-to-br from-purple-950/20 to-transparent">
@@ -4373,7 +4400,7 @@ export default function AdminPage() {
       {customerHistory && <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setCustomerHistory(null)}><div dir="rtl" onClick={e => e.stopPropagation()} className="glass-panel rounded-xl p-5 w-full max-w-2xl max-h-[85vh] overflow-y-auto space-y-3"><div className="flex justify-between"><h3 className="font-bold">مسحوبات ومرتجعات {customerHistory.name}</h3><button onClick={() => setCustomerHistory(null)}>إغلاق</button></div>
         <section className="rounded-lg border border-cyan-500/30 p-3 space-y-2 text-xs"><h4 className="font-bold">أسعار ثابتة خاصة بالعميل</h4><p>السعر الثابت نهائي للصنف ولا يطبق عليه خصم الفاتورة. الإضافات تحسب بسعرها.</p><form onSubmit={saveCustomerPrice} className="space-y-2"><input aria-label="بحث الأصناف للسعر الثابت" value={customerPriceSearch} onChange={e => setCustomerPriceSearch(e.target.value)} placeholder="ابحث عن الصنف" className="w-full bg-slate-900 rounded p-2" /><select aria-label="الصنف للسعر الثابت" required value={customerPriceItem} onChange={e => setCustomerPriceItem(e.target.value)} className="w-full bg-slate-900 rounded p-2"><option value="">اختر الصنف</option>{customerPriceCatalog.filter(item => `${item.name} ${item.category.name}`.toLocaleLowerCase('ar').includes(customerPriceSearch.trim().toLocaleLowerCase('ar'))).map(item => <option key={item.id} value={item.id}>{item.name} — {item.category.name}</option>)}</select><input aria-label="السعر الثابت" required type="number" min="0" step="0.01" value={customerPriceValue} onChange={e => setCustomerPriceValue(e.target.value)} placeholder="السعر بالجنيه" className="w-full bg-slate-900 rounded p-2" /><button type="submit" className="text-cyan-300 underline">حفظ السعر</button></form>{customerPrices.map(price => <p key={price.itemId}>{price.item.name}: {price.price.toFixed(2)} ج <button type="button" onClick={() => { setCustomerPriceItem(price.itemId); setCustomerPriceValue(String(price.price)); }} className="text-amber-300 underline">تعديل</button> <button type="button" onClick={() => void removeCustomerPrice(price.itemId)} className="text-rose-300 underline">إلغاء</button></p>)}</section>
         {customerHistory.creditOrders.map(order => <div key={order.id} className="rounded-lg border border-amber-500/30 p-3 text-xs space-y-2"><p>آجل {order.receiptNumber || 'فاتورة'} — المتبقي {(order.outstandingCents / 100).toFixed(2)} ج</p><button type="button" onClick={() => void handleCreditPayment(order.id, order.outstandingCents)} className="text-amber-300 underline">تسجيل أو التحقق من سداد</button>{order.creditPayments.map(payment => <p key={payment.id}>{new Date(payment.createdAt).toLocaleString('ar-EG')} — {payment.kind === 'PAYMENT' ? 'سداد' : 'رد للعميل'} — {(payment.amountCents / 100).toFixed(2)} ج — {payment.paymentMethod}</p>)}</div>)}
-        {customerHistory.orders.length === 0 && <p>لا توجد فواتير لهذا العميل.</p>}{customerHistory.orders.map(order => <div key={order.id} className="rounded-lg border border-white/10 p-3 text-xs space-y-2"><p>{order.receiptNumber} — {new Date(order.createdAt).toLocaleString('ar-EG')} — الفاتورة {order.total.toFixed(2)} ج — المرتجع {(order.returnedAmount || 0).toFixed(2)} ج</p>{order.items.map(line => <p key={line.id}>{line.item?.name || 'صنف'} × {line.qty} — {line.totalPrice.toFixed(2)} ج</p>)}{order.returns?.map(ret => <p key={ret.id} className="text-rose-300">مرتجع {new Date(ret.createdAt).toLocaleString('ar-EG')}: {ret.items.map(item => `${item.item.name} × ${item.quantity}`).join('، ')} — {ret.refundAmount.toFixed(2)} ج</p>)}</div>)}</div></div>}
+        <section className="space-y-2"><h4 className="font-bold">فواتير ومسحوبات {customerHistory.name}</h4><p className="text-xs text-gray-400">نسبة الخصم إجمالية محسوبة من قيمة الخصم وإجمالي الفاتورة قبل الخصم؛ وقد تختلف عن نسبة صنف بعينه. قيمة السطر المسجلة قد تكون قبل خصم الفاتورة في الفواتير القديمة.</p>{customerHistory.orders.length === 0 ? <p>لا توجد فواتير لهذا العميل.</p> : <div className="overflow-auto rounded-xl border border-white/10"><table className="w-full text-right text-xs"><thead className="bg-slate-900"><tr><th className="p-2">العميل</th><th className="p-2">التاريخ والوقت</th><th className="p-2">رقم الفاتورة</th><th className="p-2">الأصناف والكمية</th><th className="p-2">الخصم</th><th className="p-2">الفاتورة بعد الخصم</th><th className="p-2">المرتجع</th></tr></thead><tbody>{customerHistory.orders.map(order => <tr key={order.id} className="border-t border-white/10 align-top"><td className="p-2">{customerHistory.name}</td><td className="p-2 whitespace-nowrap">{new Date(order.createdAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}</td><td className="p-2"><button type="button" onClick={() => void fetchOrderAndOpenReceipt(order.id)} className="text-cyan-300 underline">{order.receiptNumber || `#${order.id.slice(0, 8)}`}</button></td><td className="p-2">{order.items.map(line => <div key={line.id}>{line.item?.name || 'صنف'} × {line.qty} — {line.totalPrice.toFixed(2)} ج</div>)}</td><td className="p-2 whitespace-nowrap">{order.discount.toFixed(2)} ج {order.subtotal > 0 ? `(${(order.discount / order.subtotal * 100).toFixed(1)}%)` : ''}</td><td className="p-2 whitespace-nowrap">{order.total.toFixed(2)} ج</td><td className="p-2"><span>{(order.returnedAmount || 0).toFixed(2)} ج</span>{order.returns?.map(ret => <div key={ret.id} className="text-rose-300">{new Date(ret.createdAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}: {ret.items.map(item => `${item.item.name} × ${item.quantity}`).join('، ')} — {ret.refundAmount.toFixed(2)} ج</div>)}</td></tr>)}</tbody></table></div>}</section></div></div>}
 
       {/* MODALS: Add Customer */}
       {showAddCustModal && (

@@ -69,6 +69,8 @@ export async function POST(request: Request) {
         orderBy: { openedAt: 'desc' },
       });
       if (!activeShift) return null;
+      const locked = await tx.shift.updateMany({ where: { id: activeShift.id, closedAt: null }, data: { floatCash: { increment: 0 } } });
+      if (!locked.count) return null;
       return tx.cashTransaction.create({
         data: { shiftId: activeShift.id, type, amount: parsedAmount, reason: trimmedReason },
       });
@@ -100,7 +102,8 @@ export async function DELETE(request: Request) {
         include: { shift: { select: { closedAt: true } } },
       });
       if (!transaction) return 'missing';
-      if (transaction.shift.closedAt) return 'closed';
+      const locked = await tx.shift.updateMany({ where: { id: transaction.shiftId, closedAt: null }, data: { floatCash: { increment: 0 } } });
+      if (transaction.shift.closedAt || !locked.count) return 'closed';
       await tx.cashTransaction.delete({ where: { id } });
       return 'deleted';
     });
