@@ -284,6 +284,7 @@ export default function AdminPage() {
   // 6. Inventory & Wastage State
   const [rawMaterials, setRawMaterials] = useState<Array<RawMaterial & { isCompositeMarker?: boolean }>>([]);
   const lowStockCount = rawMaterials.filter(material => !material.isCompositeMarker && (material.stockQty <= 0 || material.stockQty < material.minStockLevel)).length;
+  const lowStockRows = rawMaterials.filter(material => !material.isCompositeMarker && (material.stockQty <= 0 || material.stockQty < material.minStockLevel)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   const [inventorySearch, setInventorySearch] = useState('');
   const [inventoryCategory, setInventoryCategory] = useState('');
   const [wastageLogs, setWastageLogs] = useState<WastageSummary[]>([]);
@@ -405,6 +406,26 @@ export default function AdminPage() {
   const triggerAlert = (type: 'success' | 'error', text: string) => {
     setAlertMsg({ type, text });
     setTimeout(() => setAlertMsg(null), 3500);
+  };
+
+  const downloadLowStock = async () => {
+    if (loadingInventory) { triggerAlert('error', 'انتظر انتهاء تحديث المخزون قبل التحميل'); return; }
+    try {
+      const ExcelJS = (await import('exceljs')).default;
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('النواقص', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
+      sheet.columns = [{ header: 'اسم الصنف أو الخامة', key: 'name', width: 42 }, { header: 'الكمية المتاحة', key: 'quantity', width: 20 }, { header: 'الوحدة', key: 'unit', width: 16 }, { header: 'حد التنبيه', key: 'minimum', width: 20 }];
+      for (const material of lowStockRows) {
+        const divisor = usesKgStock(material) ? 1000 : 1;
+        sheet.addRow({ name: material.name.replace(/\s*\[product-stock:[^\]]+\]$/, ''), quantity: Number((material.stockQty / divisor).toFixed(6)), unit: usesKgStock(material) ? 'كجم' : ({ unit: 'قطعة', kg: 'كجم', g: 'جرام' } as Record<string, string>)[material.deductUnit] || material.deductUnit, minimum: Number((material.minStockLevel / divisor).toFixed(6)) });
+      }
+      sheet.getRow(1).font = { bold: true };
+      sheet.autoFilter = { from: 'A1', to: 'D1' };
+      const bytes = await workbook.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const link = document.createElement('a'); link.href = url; link.download = `النواقص-${cairoDateKey(new Date())}.xlsx`; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { triggerAlert('error', 'تعذر إنشاء ملف Excel للنواقص'); }
   };
 
   // Fetch Dashboard Analytics
@@ -1196,6 +1217,20 @@ export default function AdminPage() {
     setShowEditItemModal(true);
   };
 
+  const openInventoryEdit = async (material: RawMaterial) => {
+    const match = material.name.match(/\[product-stock:([^\]]+)\]$/);
+    if (!match) { openEditMaterialModal(material); return; }
+    try {
+      const response = await fetch('/api/product-costs', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error('تعذر تحميل بيانات الصنف؛ حدّث الصفحة وحاول مجدداً');
+      const item = (data.items as ProductCostItem[]).find(entry => entry.id === match[1] && entry.stock?.materialId === material.id);
+      if (!item) throw new Error('الصنف المرتبط بهذا الرصيد غير موجود أو غير نشط؛ راجع بيانات الصنف');
+      setProductCosts(data.items);
+      openEditItemModal(item);
+    } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر فتح تعديل الصنف'); }
+  };
+
   const prepareItem = async () => {
     if (!selectedItemToEdit || preparing) return;
     let pending = preparationPending.current;
@@ -1614,8 +1649,8 @@ export default function AdminPage() {
               )}
 
               <div className="w-full text-right rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 text-amber-200">
-                <button type="button" onClick={() => setActiveTab('inventory')} className="text-right font-bold">تنبيه النواقص: {loadingInventory ? 'جاري التحميل...' : `${rawMaterials.filter(mat => !mat.isCompositeMarker && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).length} أصناف وخامات`} — عرض المخزون</button>
-                {!loadingInventory && rawMaterials.filter(mat => !mat.isCompositeMarker && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).length === 0 ? <p className="text-xs mt-2">لا توجد أصناف أو خامات تحت حد التنبيه.</p> : <ul className="grid gap-1 mt-2 text-xs sm:grid-cols-2 lg:grid-cols-3">{rawMaterials.filter(mat => !mat.isCompositeMarker && (mat.stockQty <= 0 || mat.stockQty < mat.minStockLevel)).sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(mat => <li key={mat.id} className="rounded-lg bg-black/20 p-2"><span>{mat.name.replace(/\s*\[product-stock:[^\]]+\]$/, '')}</span><span className="block mt-1">المتاح: {usesKgStock(mat) ? mat.stockQty / 1000 : mat.stockQty} {usesKgStock(mat) ? 'كجم' : ({ unit: 'قطعة', kg: 'كجم', g: 'جرام' } as Record<string, string>)[mat.deductUnit] || mat.deductUnit} — حد التنبيه: {mat.minStockLevel}</span></li>)}</ul>}
+                <div className="flex flex-wrap items-center justify-between gap-2"><button type="button" onClick={() => setActiveTab('inventory')} className="text-right font-bold">تنبيه النواقص: {loadingInventory ? 'جاري تحديث المخزون...' : `${lowStockRows.length} أصناف وخامات`} — عرض المخزون</button><button type="button" onClick={() => void downloadLowStock()} disabled={loadingInventory} className="rounded-lg border border-amber-400/40 px-3 py-2 text-xs font-bold disabled:opacity-50"><Download className="inline h-4 w-4 ml-1" />تحميل Excel</button></div>
+                {!loadingInventory && lowStockRows.length === 0 ? <p className="text-xs mt-2">لا توجد أصناف أو خامات تحت حد التنبيه.</p> : <div className="overflow-auto rounded-lg border border-amber-400/20 mt-2"><table className="w-full text-right text-xs"><thead className="bg-black/30"><tr><th className="p-2">الصنف أو الخامة</th><th className="p-2">المتاح</th><th className="p-2">الوحدة</th><th className="p-2">حد التنبيه</th></tr></thead><tbody>{lowStockRows.map(mat => { const divisor = usesKgStock(mat) ? 1000 : 1; const unit = usesKgStock(mat) ? 'كجم' : ({ unit: 'قطعة', kg: 'كجم', g: 'جرام' } as Record<string, string>)[mat.deductUnit] || mat.deductUnit; return <tr key={mat.id} className="border-t border-amber-400/10"><td className="p-2">{mat.name.replace(/\s*\[product-stock:[^\]]+\]$/, '')}</td><td className="p-2">{Number((mat.stockQty / divisor).toFixed(6))}</td><td className="p-2">{unit}</td><td className="p-2">{Number((mat.minStockLevel / divisor).toFixed(6))}</td></tr>; })}</tbody></table></div>}
               </div>
               {/* Top Financial KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2825,10 +2860,9 @@ export default function AdminPage() {
                             <td className="p-3 text-center">
                               <div className="flex items-center justify-center gap-1.5">
                                 <button
-                                  onClick={() => openEditMaterialModal(mat)}
-                                  disabled={mat.name.includes("[product-stock:")}
+                                  onClick={() => void openInventoryEdit(mat)}
                                   className="px-2 py-1 rounded-lg text-cyan-400 hover:text-white hover:bg-cyan-500/20 border border-cyan-500/20 inline-flex items-center gap-1 text-xs transition-all active:scale-95"
-                                  title={mat.name.includes("[product-stock:") ? "عدّل الرصيد من شاشة الأصناف" : "تعديل بيانات الخامة"}
+                                  title={mat.name.includes("[product-stock:") ? "تعديل الصنف المرتبط ورصيده" : "تعديل بيانات الخامة"}
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                   <span>تعديل</span>
