@@ -350,6 +350,9 @@ export default function AdminPage() {
     months: [],
   });
   const [loadingLedger, setLoadingLedger] = useState(false);
+  const [ledgerLoaded, setLedgerLoaded] = useState(false);
+  const [ledgerError, setLedgerError] = useState('');
+  const [expenseSummary, setExpenseSummary] = useState<{ days: Record<string, number>; months: Record<string, number> } | null>(null);
   const [activeLedgerView, setActiveLedgerView] = useState<'daily' | 'monthly'>('daily');
   const [selectedLedgerDay, setSelectedLedgerDay] = useState<string | null>(null);
   const [ledgerSearch, setLedgerSearch] = useState('');
@@ -814,6 +817,10 @@ export default function AdminPage() {
     try { const response = await fetch('/api/shifts/active', { cache: 'no-store' }); if (!response.ok) throw new Error(); const data = await response.json(); setCurrentDrawer(data.activeShift ? { amount: data.activeShift.expectedCash, cashierName: data.activeShift.cashierName || 'كاشير' } : null); }
     catch { setCurrentDrawer(null); }
   }, []);
+  const fetchExpenseSummary = useCallback(async () => {
+    try { const response = await fetch('/api/shifts/expenses?summary=1', { cache: 'no-store' }); if (!response.ok) throw new Error(); setExpenseSummary(await response.json()); }
+    catch { setExpenseSummary(null); }
+  }, []);
   const fetchCreditPayments = useCallback(async (date: string) => {
     setCreditPaymentsLoading(true); setCreditPaymentsError('');
     try { const response = await fetch(`/api/credit?payments=1&date=${encodeURIComponent(date)}`); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'تعذر تحميل سجل السداد'); setCreditPayments(data.payments || []); }
@@ -821,6 +828,7 @@ export default function AdminPage() {
     finally { setCreditPaymentsLoading(false); }
   }, []);
   useEffect(() => { if (activeTab === 'invoices-ledger' || activeTab === 'expenses') return scheduleEffect(() => { void fetchCurrentDrawer(); }); }, [activeTab, fetchCurrentDrawer]);
+  useEffect(() => { if (activeTab === 'invoices-ledger') return scheduleEffect(() => { void fetchExpenseSummary(); }); }, [activeTab, fetchExpenseSummary]);
   useEffect(() => { if (showCreditPayments && activeTab === 'invoices-ledger') return scheduleEffect(() => { void fetchCreditPayments(creditPaymentsDate || selectedLedgerDay || cairoDateKey(new Date())); }); }, [showCreditPayments, activeTab, creditPaymentsDate, selectedLedgerDay, fetchCreditPayments]);
 
   const handleCreditPayment = async (orderId: string, outstandingCents: number) => {
@@ -1335,6 +1343,7 @@ export default function AdminPage() {
       fetchExpenses();
       fetchAnalytics();
       void fetchCurrentDrawer();
+      void fetchExpenseSummary();
     } catch (caught: unknown) {
       const err = caught instanceof Error ? caught : new Error(String(caught));
       triggerAlert('error', err.message || 'خطأ في تسجيل المصروف');
@@ -1352,6 +1361,7 @@ export default function AdminPage() {
         fetchExpenses();
         fetchAnalytics();
         void fetchCurrentDrawer();
+        void fetchExpenseSummary();
       } else {
         triggerAlert('error', 'فشل حذف المصروف');
       }
@@ -1373,14 +1383,16 @@ export default function AdminPage() {
   // Sales Ledger Fetch
   const fetchSalesLedger = useCallback(async () => {
     setLoadingLedger(true);
+    setLedgerError('');
     try {
       const res = await fetch('/api/sales-ledger');
-      if (res.ok) {
-        const data = await res.json();
-        setLedgerData(data);
-      }
+      if (!res.ok) throw new Error('تعذر تحديث سجل الفواتير؛ البيانات المعروضة من آخر تحديث ناجح.');
+      const data = await res.json();
+      setLedgerData(data);
+      setLedgerLoaded(true);
     } catch (err) {
       console.error('Failed to fetch sales ledger:', err);
+      setLedgerError('تعذر تحديث سجل الفواتير؛ البيانات المعروضة من آخر تحديث ناجح.');
     } finally {
       setLoadingLedger(false);
     }
@@ -1837,6 +1849,7 @@ export default function AdminPage() {
               </div>
 
               <button type="button" onClick={() => setShowOpenCredit(value => !value)} className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2 text-sm font-bold text-amber-200">{showOpenCredit ? 'إخفاء فواتير الآجل' : 'فواتير الآجل غير المسددة'}</button>
+              {ledgerError && <p role="alert" className="text-xs text-rose-300">{ledgerError}</p>}
               <button type="button" onClick={() => setShowCreditPayments(value => !value)} className="rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2 text-sm font-bold text-cyan-200">{showCreditPayments ? 'إخفاء سجل سداد الآجل' : 'سجل سداد الآجل'}</button>
               {showCreditPayments && <section className="glass-panel rounded-xl border border-cyan-500/30 p-4 space-y-3"><div className="flex flex-wrap justify-between items-end gap-2"><div><strong>سجل سداد الآجل</strong><p className="text-xs text-gray-400">السداد تحصيل في يوم الدفع، وربح الفاتورة محسوب في يوم البيع.</p></div><label className="text-xs">تاريخ السداد <input aria-label="تاريخ سداد الآجل" type="date" value={creditPaymentsDate || selectedLedgerDay || cairoDateKey(new Date())} onChange={e => setCreditPaymentsDate(e.target.value)} className="bg-slate-900 rounded p-2" /></label></div>{creditPaymentsLoading ? <p>جاري تحميل السداد...</p> : creditPaymentsError ? <p role="alert" className="text-rose-300">{creditPaymentsError}</p> : creditPayments.length === 0 ? <p className="text-sm text-gray-400">لا توجد حركات سداد في هذا اليوم.</p> : <div className="overflow-auto max-h-80"><table className="w-full text-right text-xs"><thead><tr><th className="p-2">التاريخ والوقت</th><th className="p-2">العميل</th><th className="p-2">الفاتورة الأصلية</th><th className="p-2">الحركة</th><th className="p-2">طريقة الدفع</th><th className="p-2">المتبقي حاليا</th></tr></thead><tbody>{creditPayments.map(payment => <tr key={payment.id} className="border-t border-white/10"><td className="p-2">{new Date(payment.createdAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}</td><td className="p-2">{payment.order.customerName || 'عميل'}</td><td className="p-2"><button type="button" className="text-cyan-300 underline" onClick={() => void fetchOrderAndOpenReceipt(payment.order.id)}>{payment.order.receiptNumber || `#${payment.order.id.slice(0, 8)}`}</button></td><td className="p-2">{payment.kind === 'PAYMENT' ? 'سداد' : 'رد للعميل'} {(Math.abs(payment.amountCents) / 100).toFixed(2)} ج</td><td className="p-2">{({ CASH: 'كاش', VISA: 'فيزا', INSTAPAY: 'إنستا باي', VODAFONE_CASH: 'فودافون كاش' } as Record<string, string>)[payment.paymentMethod] || payment.paymentMethod}</td><td className="p-2">{(payment.order.outstandingCents / 100).toFixed(2)} ج</td></tr>)}</tbody></table></div>}</section>}
               <p className="text-xs text-gray-300">رصيد درج الوردية المفتوحة حاليا بعد المصروفات: {currentDrawer ? `${currentDrawer.amount.toFixed(2)} ج — ${currentDrawer.cashierName}` : 'لا توجد وردية مفتوحة أو تعذر التحديث'}</p>
@@ -1864,6 +1877,8 @@ export default function AdminPage() {
                 const visa = summary.payments?.VISA || 0;
                 const instapay = summary.payments?.INSTAPAY || 0;
                 const vodafoneCash = summary.payments?.VODAFONE_CASH || 0;
+                const expensePeriod = isDaily ? (selectedLedgerDay || cairoDateKey(new Date())) : (summary.month || cairoDateKey(new Date()).slice(0, 7));
+                const periodExpenses = !expenseSummary ? null : isDaily ? (expenseSummary.days[expensePeriod] || 0) : (ledgerFromMonth || ledgerToMonth) ? Object.entries(expenseSummary.months).filter(([month]) => (!ledgerFromMonth || month >= ledgerFromMonth) && (!ledgerToMonth || month <= ledgerToMonth)).reduce((sum, [, value]) => sum + value, 0) : (expenseSummary.months[expensePeriod] || 0);
 
                 return (
                   <div className="space-y-2">
@@ -1882,6 +1897,7 @@ export default function AdminPage() {
                     </div>
 
                     <p className="text-xs text-gray-400">صافي المبيعات يخصم مرتجعات فواتير الفترة بالفعل، حتى لو سُجل المرتجع في يوم آخر. بطاقة المرتجعات تعرض عمليات الإرجاع بتاريخ تنفيذها؛ لا تخصمها مرة أخرى. تحصيلات الكاش لا تشمل الآجل غير المسدد.</p>
+                    <button type="button" onClick={() => setActiveTab('expenses')} className="mr-auto flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200" title="فتح سجل المصروفات والنثريات"><Receipt className="h-4 w-4" /><span>المصروفات ({isDaily ? expensePeriod : (ledgerFromMonth || ledgerToMonth) ? 'الفترة المحددة' : expensePeriod})</span><strong>{periodExpenses === null ? 'غير متاح' : `${periodExpenses.toFixed(2)} ج`}</strong></button>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
                       {/* 1. Net Sales */}
                       <div className="glass-panel p-3.5 rounded-2xl border border-cyan-500/20 bg-gradient-to-br from-cyan-950/20 to-transparent">
@@ -2017,7 +2033,7 @@ export default function AdminPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5">
-                        {loadingLedger ? (
+                        {loadingLedger && !ledgerLoaded ? (
                           <tr>
                             <td colSpan={7}>
                               <NeonSpinner label="جاري تحميل سجل مبيعات الأيام..." />
@@ -2139,7 +2155,7 @@ export default function AdminPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5">
-                        {loadingLedger ? (
+                        {loadingLedger && !ledgerLoaded ? (
                           <tr>
                             <td colSpan={8}>
                               <NeonSpinner label="جاري تحميل سجل مبيعات الشهور..." />

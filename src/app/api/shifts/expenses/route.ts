@@ -8,6 +8,20 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const shiftId = searchParams.get('shiftId');
 
+    if (searchParams.get('summary') === '1') {
+      const expenses = await prisma.cashTransaction.findMany({ where: { type: 'PAYOUT' }, select: { amount: true, reason: true, createdAt: true } });
+      const dateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
+      const days: Record<string, number> = {}, months: Record<string, number> = {};
+      for (const expense of expenses) {
+        if (expense.reason?.startsWith('مرتجع فاتورة')) continue;
+        const parts = Object.fromEntries(dateFormat.formatToParts(expense.createdAt).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+        const day = `${parts.year}-${parts.month}-${parts.day}`, month = `${parts.year}-${parts.month}`;
+        days[day] = (days[day] || 0) + expense.amount;
+        months[month] = (months[month] || 0) + expense.amount;
+      }
+      return NextResponse.json({ days, months });
+    }
+
     const where: Prisma.CashTransactionWhereInput = { type: 'PAYOUT' };
     if (shiftId) where.shiftId = shiftId;
 

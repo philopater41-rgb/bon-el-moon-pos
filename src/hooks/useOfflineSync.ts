@@ -15,7 +15,7 @@ export function useOfflineSync() {
     let disposed = false;
     const checkServer = async () => {
       try {
-        const response = await fetch('/api/shifts/active', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        const response = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
         if (!disposed) setIsOnline(response.ok);
       } catch {
         if (!disposed) setIsOnline(false);
