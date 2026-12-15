@@ -47,6 +47,8 @@ interface ReturnView { id: string; orderId: string; receiptNumber: string | null
   createdAt: string; refundAmount: number; reason: string; restockItems: boolean; order: OrderView | null; items: Array<{ id: string; quantity: number; item: { name: string } }> }
 interface LedgerSummary {
   ordersCount: number; totalSales: number; totalDiscounts: number; totalNet: number;
+  deferredSales?: number; immediateNetSales?: number; creditCollections?: number;
+  creditCollectionsByMethod?: Record<string, number>; totalCollected?: number;
   returnsAmount: number; returnsCount: number; cogs: number; netProfit: number; avgTicket: number;
   payments: Record<string, number>; date?: string; dayNameAr?: string; month?: string;
   monthNameAr?: string; activeDaysCount?: number;
@@ -1894,13 +1896,38 @@ export default function AdminPage() {
               {(() => {
                 const isDaily = activeLedgerView === 'daily';
                 const selectedMonths = ledgerData.months.filter(m => (!ledgerFromMonth || m.month >= ledgerFromMonth) && (!ledgerToMonth || m.month <= ledgerToMonth));
-                const aggregated: Partial<LedgerSummary> = (ledgerFromMonth || ledgerToMonth) ? selectedMonths.reduce<Partial<LedgerSummary>>((a, m) => ({ totalNet: (a.totalNet || 0) + m.totalNet, cogs: (a.cogs || 0) + m.cogs, netProfit: (a.netProfit || 0) + m.netProfit, totalDiscounts: (a.totalDiscounts || 0) + m.totalDiscounts, returnsAmount: (a.returnsAmount || 0) + m.returnsAmount, returnsCount: (a.returnsCount || 0) + m.returnsCount, ordersCount: (a.ordersCount || 0) + m.ordersCount, activeDaysCount: (a.activeDaysCount || 0) + m.activeDaysCount, payments: { CASH: (a.payments?.CASH || 0) + m.payments.CASH, VISA: (a.payments?.VISA || 0) + m.payments.VISA, INSTAPAY: (a.payments?.INSTAPAY || 0) + m.payments.INSTAPAY, VODAFONE_CASH: (a.payments?.VODAFONE_CASH || 0) + m.payments.VODAFONE_CASH, CASH_OUT: (a.payments?.CASH_OUT || 0) + m.payments.CASH_OUT } }), {}) : {};
+                const aggregated: Partial<LedgerSummary> = (ledgerFromMonth || ledgerToMonth) ? selectedMonths.reduce<Partial<LedgerSummary>>((a, m) => ({
+                  totalNet: (a.totalNet || 0) + m.totalNet,
+                  deferredSales: (a.deferredSales || 0) + (m.deferredSales || 0),
+                  immediateNetSales: (a.immediateNetSales || 0) + (m.immediateNetSales ?? m.totalNet),
+                  creditCollections: (a.creditCollections || 0) + (m.creditCollections || 0),
+                  totalCollected: (a.totalCollected || 0) + (m.totalCollected || 0),
+                  creditCollectionsByMethod: {
+                    CASH: (a.creditCollectionsByMethod?.CASH || 0) + (m.creditCollectionsByMethod?.CASH || 0),
+                    VISA: (a.creditCollectionsByMethod?.VISA || 0) + (m.creditCollectionsByMethod?.VISA || 0),
+                    INSTAPAY: (a.creditCollectionsByMethod?.INSTAPAY || 0) + (m.creditCollectionsByMethod?.INSTAPAY || 0),
+                    VODAFONE_CASH: (a.creditCollectionsByMethod?.VODAFONE_CASH || 0) + (m.creditCollectionsByMethod?.VODAFONE_CASH || 0),
+                  },
+                  cogs: (a.cogs || 0) + m.cogs,
+                  netProfit: (a.netProfit || 0) + m.netProfit,
+                  totalDiscounts: (a.totalDiscounts || 0) + m.totalDiscounts,
+                  returnsAmount: (a.returnsAmount || 0) + m.returnsAmount,
+                  returnsCount: (a.returnsCount || 0) + m.returnsCount,
+                  ordersCount: (a.ordersCount || 0) + m.ordersCount,
+                  activeDaysCount: (a.activeDaysCount || 0) + m.activeDaysCount,
+                  payments: { CASH: (a.payments?.CASH || 0) + m.payments.CASH, VISA: (a.payments?.VISA || 0) + m.payments.VISA, INSTAPAY: (a.payments?.INSTAPAY || 0) + m.payments.INSTAPAY, VODAFONE_CASH: (a.payments?.VODAFONE_CASH || 0) + m.payments.VODAFONE_CASH, CASH_OUT: (a.payments?.CASH_OUT || 0) + m.payments.CASH_OUT },
+                }), {}) : {};
                 if (aggregated.ordersCount) aggregated.avgTicket = (aggregated.totalNet || 0) / aggregated.ordersCount;
                 const summary: Partial<LedgerSummary> = isDaily
                   ? ((selectedLedgerDay && ledgerData.days.find(day => day.date === selectedLedgerDay)) || ledgerData.todaySummary || (ledgerData.days && ledgerData.days[0]) || {})
                   : (ledgerFromMonth || ledgerToMonth) ? aggregated : (ledgerData.monthSummary || (ledgerData.months && ledgerData.months[0]) || {});
 
                 const netSales = summary.totalNet || 0;
+                const deferredSales = summary.deferredSales || 0;
+                const immediateNetSales = summary.immediateNetSales ?? Math.max(0, netSales - deferredSales);
+                const creditCollections = summary.creditCollections || 0;
+                const creditCash = summary.creditCollectionsByMethod?.CASH || 0;
+                const creditElectronic = (summary.creditCollectionsByMethod?.VISA || 0) + (summary.creditCollectionsByMethod?.INSTAPAY || 0) + (summary.creditCollectionsByMethod?.VODAFONE_CASH || 0);
                 const cogs = summary.cogs || 0;
                 const netProfit = summary.netProfit !== undefined ? summary.netProfit : (netSales - cogs);
                 const returnsAmount = summary.returnsAmount || 0;
@@ -1912,6 +1939,8 @@ export default function AdminPage() {
                 const visa = summary.payments?.VISA || 0;
                 const instapay = summary.payments?.INSTAPAY || 0;
                 const vodafoneCash = summary.payments?.VODAFONE_CASH || 0;
+                const cashOut = summary.payments?.CASH_OUT || 0;
+                const totalCollected = summary.totalCollected ?? (cashDrawer + visa + instapay + vodafoneCash + cashOut);
                 const expensePeriod = isDaily ? (selectedLedgerDay || cairoDateKey(new Date())) : (summary.month || cairoDateKey(new Date()).slice(0, 7));
                 const periodExpenses = !expenseSummary ? null : isDaily ? (expenseSummary.days[expensePeriod] || 0) : (ledgerFromMonth || ledgerToMonth) ? Object.entries(expenseSummary.months).filter(([month]) => (!ledgerFromMonth || month >= ledgerFromMonth) && (!ledgerToMonth || month <= ledgerToMonth)).reduce((sum, [, value]) => sum + value, 0) : (expenseSummary.months[expensePeriod] || 0);
 
@@ -1931,9 +1960,9 @@ export default function AdminPage() {
                       </span>
                     </div>
 
-                    <p className="text-xs text-gray-400">صافي المبيعات يخصم مرتجعات فواتير الفترة بالفعل، حتى لو سُجل المرتجع في يوم آخر. بطاقة المرتجعات تعرض عمليات الإرجاع بتاريخ تنفيذها؛ لا تخصمها مرة أخرى. تحصيلات الكاش لا تشمل الآجل غير المسدد.</p>
+                    <p className="text-xs text-gray-400">صافي المبيعات وصافي الأرباح محسوبان على إجمالي فواتير الفترة (شامل الآجل) لأن البضاعة وتكلفتها خرجت من المخزون يوم البيع، مع خصم مرتجعات فواتير الفترة. تحصيلات الكاش والبنوك تشمل المبيعات الفورية + تحصيلات الآجل المسددة خلال الفترة، ولا تشمل الآجل غير المسدد.</p>
                     <button type="button" onClick={() => setActiveTab('expenses')} className="mr-auto flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200" title="فتح سجل المصروفات والنثريات"><Receipt className="h-4 w-4" /><span>المصروفات ({isDaily ? expensePeriod : (ledgerFromMonth || ledgerToMonth) ? 'الفترة المحددة' : expensePeriod})</span><strong>{periodExpenses === null ? 'غير متاح' : `${periodExpenses.toFixed(2)} ج`}</strong></button>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                       {/* 1. Net Sales */}
                       <div className="glass-panel p-3.5 rounded-2xl border border-cyan-500/20 bg-gradient-to-br from-cyan-950/20 to-transparent">
                         <span className="text-[11px] text-gray-400 block">
@@ -1945,8 +1974,8 @@ export default function AdminPage() {
                           </span>
                           <span className="text-[10px] text-gray-400 font-semibold">{ordersCount} فاتورة</span>
                         </div>
-                        <span className="text-[10px] text-gray-500 mt-1 block">
-                          {isDaily ? 'إجمالي فواتير اليوم' : 'إجمالي فواتير الشهر'}
+                        <span className="text-[10px] text-gray-400 mt-1 block font-mono">
+                          فوري: {immediateNetSales.toFixed(0)} | آجل: {deferredSales.toFixed(0)}
                         </span>
                       </div>
 
@@ -1962,7 +1991,7 @@ export default function AdminPage() {
                           <span className="text-[10px] text-gray-400">COGS: {cogs.toFixed(0)}</span>
                         </div>
                         <span className="text-[10px] text-gray-500 mt-1 block">
-                          المبيعات - تكلفة الخامات
+                          صافي المبيعات − تكلفة الخامات
                         </span>
                       </div>
 
@@ -2017,18 +2046,36 @@ export default function AdminPage() {
                       {/* 6. Cash in Drawer & Payment methods */}
                       <div className="glass-panel p-3.5 rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-950/20 to-transparent">
                         <span className="text-[11px] text-gray-400 block">
-                          {isDaily ? 'تحصيلات الكاش (اليوم)' : 'تحصيلات الكاش (الشهر)'}
+                          {isDaily ? 'تحصيلات الكاش والبنوك (اليوم)' : 'تحصيلات الكاش والبنوك (الشهر)'}
                         </span>
                         <div className="flex items-baseline justify-between mt-1 flex-row-reverse">
                           <span className="text-xl font-bold text-emerald-400 font-mono">
-                            EGP {cashDrawer.toFixed(2)}
+                            EGP {totalCollected.toFixed(2)}
                           </span>
                           <span className="text-[10px] text-gray-400 font-mono">
-                            💳 {visa.toFixed(0)}
+                            كاش: {cashDrawer.toFixed(0)} | 💳 {visa.toFixed(0)}
                           </span>
                         </div>
                         <span className="text-[10px] text-gray-500 mt-1 block">
                           📱 إنستا: {instapay.toFixed(0)} | 🔴 محفظة: {vodafoneCash.toFixed(0)}
+                        </span>
+                      </div>
+
+                      {/* 7. Credit Collections */}
+                      <div className="glass-panel p-3.5 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-950/25 to-transparent">
+                        <span className="text-[11px] text-gray-400 block">
+                          {isDaily ? 'تحصيلات الآجل (اليوم)' : 'تحصيلات الآجل (الشهر)'}
+                        </span>
+                        <div className="flex items-baseline justify-between mt-1 flex-row-reverse">
+                          <span className="text-xl font-bold text-teal-300 font-mono">
+                            EGP {creditCollections.toFixed(2)}
+                          </span>
+                          <button type="button" onClick={() => setShowCreditPayments(true)} className="text-[10px] text-cyan-300 underline">
+                            عرض السداد
+                          </button>
+                        </div>
+                        <span className="text-[10px] text-gray-400 mt-1 block font-mono">
+                          كاش: {creditCash.toFixed(0)} | بنكي: {creditElectronic.toFixed(0)}
                         </span>
                       </div>
                     </div>
@@ -2062,7 +2109,8 @@ export default function AdminPage() {
                           <th className="p-3.5 text-center">عدد الفواتير</th>
                           <th className="p-3.5">إجمالي المبيعات</th>
                           <th className="p-3.5">الخصومات</th>
-                          <th className="p-3.5">الصافي المحصل</th>
+                          <th className="p-3.5">صافي المبيعات (الفواتير)</th>
+                          <th className="p-3.5">المحصل فعلياً</th>
                           <th className="p-3.5">تفصيل طرق الدفع</th>
                           <th className="p-3.5 text-center">استعراض الفواتير</th>
                         </tr>
@@ -2070,13 +2118,13 @@ export default function AdminPage() {
                       <tbody className="divide-y divide-white/5">
                         {loadingLedger && !ledgerLoaded ? (
                           <tr>
-                            <td colSpan={7}>
+                            <td colSpan={8}>
                               <NeonSpinner label="جاري تحميل سجل مبيعات الأيام..." />
                             </td>
                           </tr>
                         ) : filteredDays.length === 0 ? (
                           <tr>
-                            <td colSpan={7} className="p-8 text-center text-gray-500">
+                            <td colSpan={8} className="p-8 text-center text-gray-500">
                               لا توجد مبيعات مسجلة في الأيام المحددة.
                             </td>
                           </tr>
@@ -2109,8 +2157,11 @@ export default function AdminPage() {
                               <td className="p-3.5 font-mono text-amber-400">
                                 {day.totalDiscounts > 0 ? `- EGP ${day.totalDiscounts.toFixed(2)}` : '—'}
                               </td>
-                              <td className="p-3.5 font-mono font-bold text-emerald-400 text-sm">
+                              <td className="p-3.5 font-mono font-bold text-cyan-300 text-sm">
                                 EGP {day.totalNet.toFixed(2)}
+                              </td>
+                              <td className="p-3.5 font-mono font-bold text-emerald-400 text-sm">
+                                EGP {(day.totalCollected ?? (day.payments.CASH + day.payments.VISA + day.payments.INSTAPAY + day.payments.VODAFONE_CASH + (day.payments.CASH_OUT || 0))).toFixed(2)}
                               </td>
                               <td className="p-3.5">
                                 <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -2132,6 +2183,16 @@ export default function AdminPage() {
                                   {day.payments.VODAFONE_CASH > 0 && (
                                     <span className="px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20 font-mono">
                                       محفظة: {day.payments.VODAFONE_CASH.toFixed(0)}
+                                    </span>
+                                  )}
+                                  {(day.deferredSales || 0) > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">
+                                      آجل: {(day.deferredSales || 0).toFixed(0)}
+                                    </span>
+                                  )}
+                                  {(day.creditCollections || 0) > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-teal-500/10 text-teal-300 border border-teal-500/20 font-mono">
+                                      تحصيل آجل: {(day.creditCollections || 0).toFixed(0)}
                                     </span>
                                   )}
                                 </div>
@@ -2184,7 +2245,8 @@ export default function AdminPage() {
                           <th className="p-3.5 text-center">عدد الفواتير</th>
                           <th className="p-3.5">إجمالي المبيعات</th>
                           <th className="p-3.5">الخصومات</th>
-                          <th className="p-3.5">الصافي المحصل</th>
+                          <th className="p-3.5">صافي المبيعات (الفواتير)</th>
+                          <th className="p-3.5">المحصل فعلياً</th>
                           <th className="p-3.5">تفصيل طرق الدفع</th>
                           <th className="p-3.5 text-center">استعراض الفواتير</th>
                         </tr>
@@ -2192,13 +2254,13 @@ export default function AdminPage() {
                       <tbody className="divide-y divide-white/5">
                         {loadingLedger && !ledgerLoaded ? (
                           <tr>
-                            <td colSpan={8}>
+                            <td colSpan={9}>
                               <NeonSpinner label="جاري تحميل سجل مبيعات الشهور..." />
                             </td>
                           </tr>
                         ) : filteredMonths.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="p-8 text-center text-gray-500">
+                            <td colSpan={9} className="p-8 text-center text-gray-500">
                               لا توجد مبيعات مسجلة في الشهور المحددة.
                             </td>
                           </tr>
@@ -2236,8 +2298,11 @@ export default function AdminPage() {
                               <td className="p-3.5 font-mono text-amber-400">
                                 {month.totalDiscounts > 0 ? `- EGP ${month.totalDiscounts.toFixed(2)}` : '—'}
                               </td>
-                              <td className="p-3.5 font-mono font-bold text-emerald-400 text-sm">
+                              <td className="p-3.5 font-mono font-bold text-cyan-300 text-sm">
                                 EGP {month.totalNet.toFixed(2)}
+                              </td>
+                              <td className="p-3.5 font-mono font-bold text-emerald-400 text-sm">
+                                EGP {(month.totalCollected ?? (month.payments.CASH + month.payments.VISA + month.payments.INSTAPAY + month.payments.VODAFONE_CASH + (month.payments.CASH_OUT || 0))).toFixed(2)}
                               </td>
                               <td className="p-3.5">
                                 <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -2259,6 +2324,16 @@ export default function AdminPage() {
                                   {month.payments.VODAFONE_CASH > 0 && (
                                     <span className="px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20 font-mono">
                                       محفظة: {month.payments.VODAFONE_CASH.toFixed(0)}
+                                    </span>
+                                  )}
+                                  {(month.deferredSales || 0) > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">
+                                      آجل: {(month.deferredSales || 0).toFixed(0)}
+                                    </span>
+                                  )}
+                                  {(month.creditCollections || 0) > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-teal-500/10 text-teal-300 border border-teal-500/20 font-mono">
+                                      تحصيل آجل: {(month.creditCollections || 0).toFixed(0)}
                                     </span>
                                   )}
                                 </div>

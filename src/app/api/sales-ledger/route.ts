@@ -2,6 +2,14 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { salesRevenue } from '@/lib/sales-math';
 import { netOrderCost } from '@/lib/net-order-cost';
+import {
+  buildLedgerCollectionBreakdown,
+  emptyCreditMethodTotals,
+  emptyPaymentTotals,
+  roundLedgerAmount,
+  type CreditMethodTotals,
+  type PaymentMethodTotals,
+} from '@/lib/ledger-breakdown';
 
 export async function GET(request: Request) {
   try {
@@ -191,15 +199,19 @@ export async function GET(request: Request) {
       let totalDiscounts = 0;
       let totalNet = 0;
       let totalCOGS = 0;
-      const paymentBreakdown: Record<string, number> = {
-        CASH: 0,
-        VISA: 0,
-        INSTAPAY: 0,
-        VODAFONE_CASH: 0,
-        CASH_OUT: 0,
-      };
+      let deferredSales = 0;
+      let creditCollections = 0;
+      const creditCollectionsByMethod: Record<string, number> = emptyCreditMethodTotals();
+      const paymentBreakdown: Record<string, number> = emptyPaymentTotals();
       for (const payment of periodPayments) {
-        if (getBusinessDateStr(payment.createdAt, !dateQuery) === period && paymentBreakdown[payment.paymentMethod] !== undefined) paymentBreakdown[payment.paymentMethod] += payment.amountCents / 100;
+        if (getBusinessDateStr(payment.createdAt, !dateQuery) === period && paymentBreakdown[payment.paymentMethod] !== undefined) {
+          const amount = payment.amountCents / 100;
+          paymentBreakdown[payment.paymentMethod] += amount;
+          creditCollections += amount;
+          if (creditCollectionsByMethod[payment.paymentMethod] !== undefined) {
+            creditCollectionsByMethod[payment.paymentMethod] += amount;
+          }
+        }
       }
 
       filteredOrders.forEach((o) => {
@@ -208,6 +220,9 @@ export async function GET(request: Request) {
         totalSales += o.paymentMethod === 'CASH_OUT' ? net : (o.subtotal || o.total);
         totalDiscounts += o.discount || 0;
         totalNet += net;
+        if (o.paymentMethod === 'DEFERRED') {
+          deferredSales += net;
+        }
         totalCOGS += calculateOrderCOGS(o);
         if (o.paymentMethod && paymentBreakdown[o.paymentMethod] !== undefined) {
           paymentBreakdown[o.paymentMethod] += tender;
@@ -222,15 +237,22 @@ export async function GET(request: Request) {
         period: dateQuery ? { type: 'day', value: dateQuery } : { type: 'month', value: monthQuery },
         summary: {
           ordersCount: filteredOrders.length,
-          totalSales: Number(totalSales.toFixed(2)),
-          totalDiscounts: Number(totalDiscounts.toFixed(2)),
-          totalNet: Number(totalNet.toFixed(2)),
-          returnsAmount: Number(returnsAmount.toFixed(2)),
+          totalSales: roundLedgerAmount(totalSales),
+          totalDiscounts: roundLedgerAmount(totalDiscounts),
+          totalNet: roundLedgerAmount(totalNet),
+          returnsAmount: roundLedgerAmount(returnsAmount),
           returnsCount,
-          cogs: Number(totalCOGS.toFixed(2)),
-          netProfit: Number(netProfit.toFixed(2)),
-          avgTicket: filteredOrders.length > 0 ? Number((totalNet / filteredOrders.length).toFixed(2)) : 0,
+          cogs: roundLedgerAmount(totalCOGS),
+          netProfit: roundLedgerAmount(netProfit),
+          avgTicket: filteredOrders.length > 0 ? roundLedgerAmount(totalNet / filteredOrders.length) : 0,
           paymentBreakdown,
+          ...buildLedgerCollectionBreakdown({
+            totalNet,
+            deferredSales,
+            creditCollections,
+            creditCollectionsByMethod,
+            payments: paymentBreakdown,
+          }),
         },
         orders: filteredOrders,
       });
@@ -300,11 +322,14 @@ export async function GET(request: Request) {
         totalSales: number;
         totalDiscounts: number;
         totalNet: number;
+        deferredSales: number;
+        creditCollections: number;
+        creditCollectionsByMethod: CreditMethodTotals;
         returnsAmount: number;
         returnsCount: number;
         cogs: number;
         netProfit: number;
-        payments: Record<string, number>;
+        payments: PaymentMethodTotals & Record<string, number>;
       }
     >();
 
@@ -319,11 +344,14 @@ export async function GET(request: Request) {
         totalSales: number;
         totalDiscounts: number;
         totalNet: number;
+        deferredSales: number;
+        creditCollections: number;
+        creditCollectionsByMethod: CreditMethodTotals;
         returnsAmount: number;
         returnsCount: number;
         cogs: number;
         netProfit: number;
-        payments: Record<string, number>;
+        payments: PaymentMethodTotals & Record<string, number>;
       }
     >();
 
@@ -331,13 +359,10 @@ export async function GET(request: Request) {
     let grandTotalDiscounts = 0;
     let grandTotalNet = 0;
     let grandTotalCOGS = 0;
-    const grandPayments: Record<string, number> = {
-      CASH: 0,
-      VISA: 0,
-      INSTAPAY: 0,
-      VODAFONE_CASH: 0,
-      CASH_OUT: 0,
-    };
+    let grandDeferredSales = 0;
+    let grandCreditCollections = 0;
+    const grandCreditByMethod: CreditMethodTotals & Record<string, number> = emptyCreditMethodTotals();
+    const grandPayments: PaymentMethodTotals & Record<string, number> = emptyPaymentTotals();
 
     // 1. Process Orders
     for (const order of orders) {
@@ -350,10 +375,12 @@ export async function GET(request: Request) {
       const gross = order.paymentMethod === 'CASH_OUT' ? net : (order.subtotal || order.total);
       const disc = order.discount || 0;
       const orderCogs = calculateOrderCOGS(order);
+      const isDeferred = order.paymentMethod === 'DEFERRED';
 
       grandTotalSales += gross;
       grandTotalDiscounts += disc;
       grandTotalNet += net;
+      if (isDeferred) grandDeferredSales += net;
       grandTotalCOGS += orderCogs;
 
       if (order.paymentMethod && grandPayments[order.paymentMethod] !== undefined) {
@@ -370,11 +397,14 @@ export async function GET(request: Request) {
           totalSales: 0,
           totalDiscounts: 0,
           totalNet: 0,
+          deferredSales: 0,
+          creditCollections: 0,
+          creditCollectionsByMethod: emptyCreditMethodTotals(),
           returnsAmount: 0,
           returnsCount: 0,
           cogs: 0,
           netProfit: 0,
-          payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 },
+          payments: emptyPaymentTotals(),
         });
       }
       const dayObj = daysMap.get(dayKey)!;
@@ -382,6 +412,7 @@ export async function GET(request: Request) {
       dayObj.totalSales += gross;
       dayObj.totalDiscounts += disc;
       dayObj.totalNet += net;
+      if (isDeferred) dayObj.deferredSales += net;
       dayObj.cogs += orderCogs;
       dayObj.netProfit += net - orderCogs;
       if (order.paymentMethod && dayObj.payments[order.paymentMethod] !== undefined) {
@@ -399,11 +430,14 @@ export async function GET(request: Request) {
           totalSales: 0,
           totalDiscounts: 0,
           totalNet: 0,
+          deferredSales: 0,
+          creditCollections: 0,
+          creditCollectionsByMethod: emptyCreditMethodTotals(),
           returnsAmount: 0,
           returnsCount: 0,
           cogs: 0,
           netProfit: 0,
-          payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 },
+          payments: emptyPaymentTotals(),
         });
       }
       const monthObj = monthsMap.get(monthKey)!;
@@ -412,6 +446,7 @@ export async function GET(request: Request) {
       monthObj.totalSales += gross;
       monthObj.totalDiscounts += disc;
       monthObj.totalNet += net;
+      if (isDeferred) monthObj.deferredSales += net;
       monthObj.cogs += orderCogs;
       monthObj.netProfit += net - orderCogs;
       if (order.paymentMethod && monthObj.payments[order.paymentMethod] !== undefined) {
@@ -425,11 +460,21 @@ export async function GET(request: Request) {
       const dayKey = getBusinessDateStr(payment.createdAt, false), monthKey = getBusinessDateStr(payment.createdAt, true);
       const amount = payment.amountCents / 100;
       grandPayments[payment.paymentMethod] += amount;
-      if (!daysMap.has(dayKey)) daysMap.set(dayKey, { date: dayKey, dayNameAr: formatArabicDay(payment.createdAt), rawDate: payment.createdAt, ordersCount: 0, totalSales: 0, totalDiscounts: 0, totalNet: 0, returnsAmount: 0, returnsCount: 0, cogs: 0, netProfit: 0, payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 } });
-      if (!monthsMap.has(monthKey)) monthsMap.set(monthKey, { month: monthKey, monthNameAr: formatArabicMonth(payment.createdAt), rawDate: payment.createdAt, daysSet: new Set<string>(), ordersCount: 0, totalSales: 0, totalDiscounts: 0, totalNet: 0, returnsAmount: 0, returnsCount: 0, cogs: 0, netProfit: 0, payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 } });
-      daysMap.get(dayKey)!.payments[payment.paymentMethod] += amount;
-      monthsMap.get(monthKey)!.payments[payment.paymentMethod] += amount;
-      monthsMap.get(monthKey)!.daysSet.add(dayKey);
+      grandCreditCollections += amount;
+      if (grandCreditByMethod[payment.paymentMethod] !== undefined) grandCreditByMethod[payment.paymentMethod] += amount;
+      if (!daysMap.has(dayKey)) daysMap.set(dayKey, { date: dayKey, dayNameAr: formatArabicDay(payment.createdAt), rawDate: payment.createdAt, ordersCount: 0, totalSales: 0, totalDiscounts: 0, totalNet: 0, deferredSales: 0, creditCollections: 0, creditCollectionsByMethod: emptyCreditMethodTotals(), returnsAmount: 0, returnsCount: 0, cogs: 0, netProfit: 0, payments: emptyPaymentTotals() });
+      if (!monthsMap.has(monthKey)) monthsMap.set(monthKey, { month: monthKey, monthNameAr: formatArabicMonth(payment.createdAt), rawDate: payment.createdAt, daysSet: new Set<string>(), ordersCount: 0, totalSales: 0, totalDiscounts: 0, totalNet: 0, deferredSales: 0, creditCollections: 0, creditCollectionsByMethod: emptyCreditMethodTotals(), returnsAmount: 0, returnsCount: 0, cogs: 0, netProfit: 0, payments: emptyPaymentTotals() });
+      const dayEntry = daysMap.get(dayKey)!;
+      const monthEntry = monthsMap.get(monthKey)!;
+      dayEntry.payments[payment.paymentMethod] += amount;
+      dayEntry.creditCollections += amount;
+      monthEntry.payments[payment.paymentMethod] += amount;
+      monthEntry.creditCollections += amount;
+      if (payment.paymentMethod === 'CASH' || payment.paymentMethod === 'VISA' || payment.paymentMethod === 'INSTAPAY' || payment.paymentMethod === 'VODAFONE_CASH') {
+        dayEntry.creditCollectionsByMethod[payment.paymentMethod] += amount;
+        monthEntry.creditCollectionsByMethod[payment.paymentMethod] += amount;
+      }
+      monthEntry.daysSet.add(dayKey);
     }
 
     // 2. Process Returns
@@ -456,13 +501,14 @@ export async function GET(request: Request) {
     const days = Array.from(daysMap.values())
       .map((d) => ({
         ...d,
-        totalSales: Number(d.totalSales.toFixed(2)),
-        totalDiscounts: Number(d.totalDiscounts.toFixed(2)),
-        totalNet: Number(d.totalNet.toFixed(2)),
-        returnsAmount: Number(d.returnsAmount.toFixed(2)),
-        cogs: Number(d.cogs.toFixed(2)),
-        netProfit: Number(d.netProfit.toFixed(2)),
-        avgTicket: d.ordersCount > 0 ? Number((d.totalNet / d.ordersCount).toFixed(2)) : 0,
+        totalSales: roundLedgerAmount(d.totalSales),
+        totalDiscounts: roundLedgerAmount(d.totalDiscounts),
+        totalNet: roundLedgerAmount(d.totalNet),
+        returnsAmount: roundLedgerAmount(d.returnsAmount),
+        cogs: roundLedgerAmount(d.cogs),
+        netProfit: roundLedgerAmount(d.netProfit),
+        avgTicket: d.ordersCount > 0 ? roundLedgerAmount(d.totalNet / d.ordersCount) : 0,
+        ...buildLedgerCollectionBreakdown(d),
       }))
       .sort((a, b) => b.date.localeCompare(a.date));
 
@@ -472,15 +518,16 @@ export async function GET(request: Request) {
         monthNameAr: m.monthNameAr,
         activeDaysCount: m.daysSet.size,
         ordersCount: m.ordersCount,
-        totalSales: Number(m.totalSales.toFixed(2)),
-        totalDiscounts: Number(m.totalDiscounts.toFixed(2)),
-        totalNet: Number(m.totalNet.toFixed(2)),
-        returnsAmount: Number(m.returnsAmount.toFixed(2)),
+        totalSales: roundLedgerAmount(m.totalSales),
+        totalDiscounts: roundLedgerAmount(m.totalDiscounts),
+        totalNet: roundLedgerAmount(m.totalNet),
+        returnsAmount: roundLedgerAmount(m.returnsAmount),
         returnsCount: m.returnsCount,
-        cogs: Number(m.cogs.toFixed(2)),
-        netProfit: Number(m.netProfit.toFixed(2)),
-        avgTicket: m.ordersCount > 0 ? Number((m.totalNet / m.ordersCount).toFixed(2)) : 0,
+        cogs: roundLedgerAmount(m.cogs),
+        netProfit: roundLedgerAmount(m.netProfit),
+        avgTicket: m.ordersCount > 0 ? roundLedgerAmount(m.totalNet / m.ordersCount) : 0,
         payments: m.payments,
+        ...buildLedgerCollectionBreakdown(m),
       }))
       .sort((a, b) => b.month.localeCompare(a.month));
 
@@ -490,28 +537,32 @@ export async function GET(request: Request) {
       totalSales: 0,
       totalDiscounts: 0,
       totalNet: 0,
+      deferredSales: 0,
+      immediateNetSales: 0,
+      creditCollections: 0,
+      creditCollectionsByMethod: emptyCreditMethodTotals(),
+      totalCollected: 0,
       returnsAmount: 0,
       returnsCount: 0,
       cogs: 0,
       netProfit: 0,
       avgTicket: 0,
-      payments: { CASH: 0, VISA: 0, INSTAPAY: 0, VODAFONE_CASH: 0, CASH_OUT: 0 },
+      payments: emptyPaymentTotals(),
     };
 
-    const todaySummary = daysMap.get(todayStr)
+    const todayEntry = daysMap.get(todayStr);
+    const todaySummary = todayEntry
       ? {
-          ...daysMap.get(todayStr)!,
+          ...todayEntry,
           date: todayStr,
-          totalSales: Number(daysMap.get(todayStr)!.totalSales.toFixed(2)),
-          totalDiscounts: Number(daysMap.get(todayStr)!.totalDiscounts.toFixed(2)),
-          totalNet: Number(daysMap.get(todayStr)!.totalNet.toFixed(2)),
-          returnsAmount: Number(daysMap.get(todayStr)!.returnsAmount.toFixed(2)),
-          cogs: Number(daysMap.get(todayStr)!.cogs.toFixed(2)),
-          netProfit: Number(daysMap.get(todayStr)!.netProfit.toFixed(2)),
-          avgTicket:
-            daysMap.get(todayStr)!.ordersCount > 0
-              ? Number((daysMap.get(todayStr)!.totalNet / daysMap.get(todayStr)!.ordersCount).toFixed(2))
-              : 0,
+          totalSales: roundLedgerAmount(todayEntry.totalSales),
+          totalDiscounts: roundLedgerAmount(todayEntry.totalDiscounts),
+          totalNet: roundLedgerAmount(todayEntry.totalNet),
+          returnsAmount: roundLedgerAmount(todayEntry.returnsAmount),
+          cogs: roundLedgerAmount(todayEntry.cogs),
+          netProfit: roundLedgerAmount(todayEntry.netProfit),
+          avgTicket: todayEntry.ordersCount > 0 ? roundLedgerAmount(todayEntry.totalNet / todayEntry.ordersCount) : 0,
+          ...buildLedgerCollectionBreakdown(todayEntry),
         }
       : {
           ...defaultSummary,
@@ -519,21 +570,20 @@ export async function GET(request: Request) {
           dayNameAr: formatArabicDay(now),
         };
 
-    const monthSummary = monthsMap.get(thisMonthStr)
+    const monthEntry = monthsMap.get(thisMonthStr);
+    const monthSummary = monthEntry
       ? {
-          ...monthsMap.get(thisMonthStr)!,
+          ...monthEntry,
           month: thisMonthStr,
-          activeDaysCount: monthsMap.get(thisMonthStr)!.daysSet.size,
-          totalSales: Number(monthsMap.get(thisMonthStr)!.totalSales.toFixed(2)),
-          totalDiscounts: Number(monthsMap.get(thisMonthStr)!.totalDiscounts.toFixed(2)),
-          totalNet: Number(monthsMap.get(thisMonthStr)!.totalNet.toFixed(2)),
-          returnsAmount: Number(monthsMap.get(thisMonthStr)!.returnsAmount.toFixed(2)),
-          cogs: Number(monthsMap.get(thisMonthStr)!.cogs.toFixed(2)),
-          netProfit: Number(monthsMap.get(thisMonthStr)!.netProfit.toFixed(2)),
-          avgTicket:
-            monthsMap.get(thisMonthStr)!.ordersCount > 0
-              ? Number((monthsMap.get(thisMonthStr)!.totalNet / monthsMap.get(thisMonthStr)!.ordersCount).toFixed(2))
-              : 0,
+          activeDaysCount: monthEntry.daysSet.size,
+          totalSales: roundLedgerAmount(monthEntry.totalSales),
+          totalDiscounts: roundLedgerAmount(monthEntry.totalDiscounts),
+          totalNet: roundLedgerAmount(monthEntry.totalNet),
+          returnsAmount: roundLedgerAmount(monthEntry.returnsAmount),
+          cogs: roundLedgerAmount(monthEntry.cogs),
+          netProfit: roundLedgerAmount(monthEntry.netProfit),
+          avgTicket: monthEntry.ordersCount > 0 ? roundLedgerAmount(monthEntry.totalNet / monthEntry.ordersCount) : 0,
+          ...buildLedgerCollectionBreakdown(monthEntry),
         }
       : {
           ...defaultSummary,
@@ -547,15 +597,22 @@ export async function GET(request: Request) {
     return NextResponse.json({
       grandTotals: {
         ordersCount: orders.length,
-        totalSales: Number(grandTotalSales.toFixed(2)),
-        totalDiscounts: Number(grandTotalDiscounts.toFixed(2)),
-        totalNet: Number(grandTotalNet.toFixed(2)),
-        returnsAmount: Number(grandReturnsAmount.toFixed(2)),
+        totalSales: roundLedgerAmount(grandTotalSales),
+        totalDiscounts: roundLedgerAmount(grandTotalDiscounts),
+        totalNet: roundLedgerAmount(grandTotalNet),
+        returnsAmount: roundLedgerAmount(grandReturnsAmount),
         returnsCount: allReturns.length,
-        cogs: Number(grandTotalCOGS.toFixed(2)),
-        netProfit: Number(grandNetProfit.toFixed(2)),
-        avgTicket: orders.length > 0 ? Number((grandTotalNet / orders.length).toFixed(2)) : 0,
+        cogs: roundLedgerAmount(grandTotalCOGS),
+        netProfit: roundLedgerAmount(grandNetProfit),
+        avgTicket: orders.length > 0 ? roundLedgerAmount(grandTotalNet / orders.length) : 0,
         payments: grandPayments,
+        ...buildLedgerCollectionBreakdown({
+          totalNet: grandTotalNet,
+          deferredSales: grandDeferredSales,
+          creditCollections: grandCreditCollections,
+          creditCollectionsByMethod: grandCreditByMethod,
+          payments: grandPayments,
+        }),
         daysCount: days.length,
         monthsCount: months.length,
       },
