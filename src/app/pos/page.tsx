@@ -270,9 +270,14 @@ export default function POSPage() {
         const res = await fetch('/api/shifts/active');
         if (res.ok) {
           const data = await res.json();
+          const pending = await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count();
           if (data.activeShift) {
-            const pending = await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count();
             if (pending === 0) setActiveShift(data.activeShift);
+          } else if (pending === 0) {
+            const current = useAppStore.getState().activeShift;
+            if (current && !current.id.startsWith('offline-shift-')) {
+              setActiveShift(null);
+            }
           }
         }
       } catch (e) {
@@ -306,7 +311,15 @@ export default function POSPage() {
         const response = await fetch('/api/shifts/active');
         if (!response.ok) return;
         const data = await response.json();
-        if (data.activeShift && !(await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count())) setActiveShift(data.activeShift);
+        if (await offlineDB.salesOrders.where('syncStatus').equals('PENDING').count()) return;
+        if (data.activeShift) {
+          setActiveShift(data.activeShift);
+        } else {
+          const current = useAppStore.getState().activeShift;
+          if (current && !current.id.startsWith('offline-shift-')) {
+            setActiveShift(null);
+          }
+        }
       } catch (error) {
         console.error('Failed to refresh shift:', error);
       }
@@ -1108,6 +1121,19 @@ export default function POSPage() {
     const lineTotal = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
     const refund = allReturned ? remainingRefund : Math.min(remainingRefund, Math.round((gross / lineTotal * selectedReturnOrder.total) * 100) / 100);
     if (!Number.isFinite(refund) || refund <= 0) { triggerAlert('error', 'قيمة المرتجع غير صالحة'); return; }
+    let currentShift = activeShift;
+    if (currentShift.id.startsWith('offline-shift-')) {
+      try {
+        const shiftRes = await fetch('/api/shifts/active');
+        if (shiftRes.ok) {
+          const shiftData = await shiftRes.json();
+          if (shiftData.activeShift) {
+            currentShift = shiftData.activeShift;
+            setActiveShift(shiftData.activeShift);
+          }
+        }
+      } catch { /* Proceed with current shift if offline check fails */ }
+    }
     setSubmittingReturn(true);
     try {
       const res = await fetch('/api/returns', {
@@ -1116,11 +1142,11 @@ export default function POSPage() {
         body: JSON.stringify({
           orderId: selectedReturnOrder.id,
           receiptNumber: selectedReturnOrder.receiptNumber,
-          shiftId: activeShift.id,
+          shiftId: currentShift.id,
           refundAmount: refund,
           paymentMethod: selectedReturnOrder.paymentMethod === 'DEFERRED' ? creditReturnMethod : selectedReturnOrder.paymentMethod === 'CASH_OUT' ? 'VISA' : (selectedReturnOrder.paymentMethod || 'CASH'),
           reason: returnReason.trim(),
-          cashierName: activeShift.cashierName || user?.name,
+          cashierName: currentShift.cashierName || user?.name,
           restockItems: returnRestock,
           items: selected.map((oi) => ({
             itemId: oi.itemId,
@@ -1132,9 +1158,23 @@ export default function POSPage() {
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'فشلت عملية الإرجاع');
+      if (!res.ok) {
+        if (data.error === 'يجب تسجيل المرتجع في وردية مفتوحة') {
+          const shiftRes = await fetch('/api/shifts/active').catch(() => null);
+          const shiftData = shiftRes?.ok ? await shiftRes.json().catch(() => null) : null;
+          if (shiftData?.activeShift) {
+            setActiveShift(shiftData.activeShift);
+            throw new Error('تم تحديث بيانات الوردية المفتوحة؛ اضغط تأكيد المرتجع مرة أخرى.');
+          }
+          setActiveShift(null);
+          setShowReturnModal(false);
+          setShowOpenShift(true);
+          throw new Error('الوردية المسجلة مغلقة؛ يرجى فتح وردية جديدة أولاً.');
+        }
+        throw new Error(data.error || 'فشلت عملية الإرجاع');
+      }
 
-      const updatedShift = { ...activeShift };
+      const updatedShift = { ...currentShift };
       const paidRefund = selectedReturnOrder.paymentMethod === 'DEFERRED' ? (data.returnRecord.cashRefundCents || 0) / 100 : refund;
       const refundMethod = selectedReturnOrder.paymentMethod === 'DEFERRED' ? creditReturnMethod : selectedReturnOrder.paymentMethod;
       if (refundMethod === 'CASH') updatedShift.expectedCash -= paidRefund;
@@ -1227,7 +1267,21 @@ export default function POSPage() {
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'فشل فتح الوردية');
+      if (!res.ok) {
+        if (res.status === 400 && data.error === 'There is already an active shift running') {
+          const activeRes = await fetch('/api/shifts/active');
+          if (activeRes.ok) {
+            const activeData = await activeRes.json();
+            if (activeData.activeShift) {
+              setActiveShift(activeData.activeShift);
+              setShowOpenShift(false);
+              triggerAlert('success', `تم استعادة الوردية المفتوحة الحالية (${activeData.activeShift.cashierName || 'كاشير'})`);
+              return;
+            }
+          }
+        }
+        throw new Error(data.error || 'فشل فتح الوردية');
+      }
 
       setActiveShift(data.shift);
       setSavedCashierNames((prev) => {
@@ -1337,7 +1391,24 @@ export default function POSPage() {
         }),
       });
 
-      if (!res.ok) throw new Error('فشل إغلاق الوردية');
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const staleShiftError = data.error === 'الوردية غير موجودة أو تم تقفيلها بالفعل' || data.error === 'تم تقفيل الوردية بالفعل' || data.error === 'الوردية غير موجودة';
+        if (res.status === 400 && staleShiftError) {
+          const activeRes = await fetch('/api/shifts/active').catch(() => null);
+          const activeData = activeRes?.ok ? await activeRes.json().catch(() => null) : null;
+          if (activeData?.activeShift && activeData.activeShift.id !== activeShift.id) {
+            setActiveShift(activeData.activeShift);
+            throw new Error('تم تحديث بيانات الوردية المفتوحة الحالية؛ راجع الأرقام واضغط إغلاق الوردية مرة أخرى.');
+          }
+          setActiveShift(null);
+          setShowCloseShift(false);
+          triggerAlert('success', 'الوردية مغلقة بالفعل أو محلية بدون فواتير؛ يمكنك فتح وردية جديدة الآن.');
+          router.push('/');
+          return;
+        }
+        throw new Error(data.error || 'فشل إغلاق الوردية');
+      }
 
       setActiveShift(null);
       setShowCloseShift(false);
