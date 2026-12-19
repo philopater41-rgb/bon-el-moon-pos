@@ -27,7 +27,15 @@ const scheduleEffect = (work: () => void) => {
 };
 
 interface DetailedReport {
-  summary: { totalNetRevenue: number; totalCOGS: number; overallNetProfit: number; overallMarginPct: number };
+  summary: {
+    totalNetRevenue: number;
+    totalCOGS: number;
+    overallNetProfit: number;
+    overallMarginPct: number;
+    totalExpenses?: number;
+    netProfitAfterExpenses?: number;
+    netAfterExpensesMarginPct?: number;
+  };
   itemsSummary: Array<{ id: string; name: string; categoryName: string; qtySold: number;
     grossRevenue: number; totalCost: number; netProfit: number; marginPct: number }>;
 }
@@ -2011,8 +2019,13 @@ export default function AdminPage() {
                         </span>
                       </div>
 
-                      {/* 4. Returns */}
-                      <div className="glass-panel p-3.5 rounded-2xl border border-rose-500/20 bg-gradient-to-br from-rose-950/20 to-transparent">
+                      {/* 4. Returns (clickable -> opens returns log tab) */}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('returns')}
+                        title="اضغط لعرض سجل المرتجعات"
+                        className="glass-panel p-3.5 rounded-2xl border border-rose-500/20 hover:border-rose-400/60 hover:bg-rose-950/30 bg-gradient-to-br from-rose-950/20 to-transparent text-right transition-all cursor-pointer"
+                      >
                         <span className="text-[11px] text-gray-400 block">
                           {isDaily ? 'مرتجعات اليوم' : 'مرتجعات الشهر'}
                         </span>
@@ -2022,10 +2035,10 @@ export default function AdminPage() {
                           </span>
                           <span className="text-[10px] text-gray-400">{returnsCount} مرتجع</span>
                         </div>
-                        <span className="text-[10px] text-gray-500 mt-1 block">
-                          إجمالي مبالغ الاسترداد
+                        <span className="text-[10px] text-rose-300 underline mt-1 block">
+                          اضغط لعرض سجل المرتجعات
                         </span>
-                      </div>
+                      </button>
 
                       {/* 5. Discounts */}
                       <div className="glass-panel p-3.5 rounded-2xl border border-amber-500/20 bg-gradient-to-br from-amber-950/20 to-transparent">
@@ -2111,6 +2124,9 @@ export default function AdminPage() {
                           <th className="p-3.5">الخصومات</th>
                           <th className="p-3.5">صافي المبيعات (الفواتير)</th>
                           <th className="p-3.5">المحصل فعلياً</th>
+                          <th className="p-3.5">المصروفات</th>
+                          <th className="p-3.5">بعد المصروفات</th>
+                          <th className="p-3.5 text-center">نسبة الربح</th>
                           <th className="p-3.5">تفصيل طرق الدفع</th>
                           <th className="p-3.5 text-center">استعراض الفواتير</th>
                         </tr>
@@ -2118,18 +2134,23 @@ export default function AdminPage() {
                       <tbody className="divide-y divide-white/5">
                         {loadingLedger && !ledgerLoaded ? (
                           <tr>
-                            <td colSpan={8}>
+                            <td colSpan={11}>
                               <NeonSpinner label="جاري تحميل سجل مبيعات الأيام..." />
                             </td>
                           </tr>
                         ) : filteredDays.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="p-8 text-center text-gray-500">
+                            <td colSpan={11} className="p-8 text-center text-gray-500">
                               لا توجد مبيعات مسجلة في الأيام المحددة.
                             </td>
                           </tr>
                         ) : (
-                          filteredDays.map((day) => (
+                          filteredDays.map((day) => {
+                            const dayCollected = day.totalCollected ?? (day.payments.CASH + day.payments.VISA + day.payments.INSTAPAY + day.payments.VODAFONE_CASH + (day.payments.CASH_OUT || 0));
+                            const dayExpense = expenseSummary ? (expenseSummary.days[day.date] || 0) : null;
+                            const dayAfterExp = dayExpense !== null ? dayCollected - dayExpense : null;
+                            const dayMarginPct = day.totalNet > 0 ? (day.netProfit / day.totalNet) * 100 : 0;
+                            return (
                             <tr
                               key={day.date}
                               className={`hover:bg-cyan-500/5 transition-colors cursor-pointer group ${selectedLedgerDay === day.date ? 'bg-cyan-500/10' : ''}`}
@@ -2161,7 +2182,16 @@ export default function AdminPage() {
                                 EGP {day.totalNet.toFixed(2)}
                               </td>
                               <td className="p-3.5 font-mono font-bold text-emerald-400 text-sm">
-                                EGP {(day.totalCollected ?? (day.payments.CASH + day.payments.VISA + day.payments.INSTAPAY + day.payments.VODAFONE_CASH + (day.payments.CASH_OUT || 0))).toFixed(2)}
+                                EGP {dayCollected.toFixed(2)}
+                              </td>
+                              <td className="p-3.5 font-mono text-rose-300">
+                                {dayExpense === null ? '—' : dayExpense > 0 ? `- EGP ${dayExpense.toFixed(2)}` : '0.00'}
+                              </td>
+                              <td className={`p-3.5 font-mono font-bold text-sm ${dayAfterExp === null ? 'text-gray-500' : dayAfterExp >= 0 ? 'text-teal-300' : 'text-rose-400'}`}>
+                                {dayAfterExp === null ? '—' : `EGP ${dayAfterExp.toFixed(2)}`}
+                              </td>
+                              <td className="p-3.5 text-center font-mono font-bold text-purple-300">
+                                {dayMarginPct.toFixed(1)}%
                               </td>
                               <td className="p-3.5">
                                 <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -2208,9 +2238,10 @@ export default function AdminPage() {
                                   <Eye className="w-3.5 h-3.5" />
                                   <span>عرض الفواتير ({day.ordersCount})</span>
                                 </button>
-                              </td>
-                            </tr>
-                          ))
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -2247,6 +2278,9 @@ export default function AdminPage() {
                           <th className="p-3.5">الخصومات</th>
                           <th className="p-3.5">صافي المبيعات (الفواتير)</th>
                           <th className="p-3.5">المحصل فعلياً</th>
+                          <th className="p-3.5">المصروفات</th>
+                          <th className="p-3.5">بعد المصروفات</th>
+                          <th className="p-3.5 text-center">نسبة الربح</th>
                           <th className="p-3.5">تفصيل طرق الدفع</th>
                           <th className="p-3.5 text-center">استعراض الفواتير</th>
                         </tr>
@@ -2254,18 +2288,23 @@ export default function AdminPage() {
                       <tbody className="divide-y divide-white/5">
                         {loadingLedger && !ledgerLoaded ? (
                           <tr>
-                            <td colSpan={9}>
+                            <td colSpan={12}>
                               <NeonSpinner label="جاري تحميل سجل مبيعات الشهور..." />
                             </td>
                           </tr>
                         ) : filteredMonths.length === 0 ? (
                           <tr>
-                            <td colSpan={9} className="p-8 text-center text-gray-500">
+                            <td colSpan={12} className="p-8 text-center text-gray-500">
                               لا توجد مبيعات مسجلة في الشهور المحددة.
                             </td>
                           </tr>
                         ) : (
-                          filteredMonths.map((month) => (
+                          filteredMonths.map((month) => {
+                            const monthCollected = month.totalCollected ?? (month.payments.CASH + month.payments.VISA + month.payments.INSTAPAY + month.payments.VODAFONE_CASH + (month.payments.CASH_OUT || 0));
+                            const monthExpense = expenseSummary ? (expenseSummary.months[month.month] || 0) : null;
+                            const monthAfterExp = monthExpense !== null ? monthCollected - monthExpense : null;
+                            const monthMarginPct = month.totalNet > 0 ? (month.netProfit / month.totalNet) * 100 : 0;
+                            return (
                             <tr
                               key={month.month}
                               className="hover:bg-purple-500/5 transition-colors cursor-pointer group"
@@ -2302,7 +2341,16 @@ export default function AdminPage() {
                                 EGP {month.totalNet.toFixed(2)}
                               </td>
                               <td className="p-3.5 font-mono font-bold text-emerald-400 text-sm">
-                                EGP {(month.totalCollected ?? (month.payments.CASH + month.payments.VISA + month.payments.INSTAPAY + month.payments.VODAFONE_CASH + (month.payments.CASH_OUT || 0))).toFixed(2)}
+                                EGP {monthCollected.toFixed(2)}
+                              </td>
+                              <td className="p-3.5 font-mono text-rose-300">
+                                {monthExpense === null ? '—' : monthExpense > 0 ? `- EGP ${monthExpense.toFixed(2)}` : '0.00'}
+                              </td>
+                              <td className={`p-3.5 font-mono font-bold text-sm ${monthAfterExp === null ? 'text-gray-500' : monthAfterExp >= 0 ? 'text-teal-300' : 'text-rose-400'}`}>
+                                {monthAfterExp === null ? '—' : `EGP ${monthAfterExp.toFixed(2)}`}
+                              </td>
+                              <td className="p-3.5 text-center font-mono font-bold text-purple-300">
+                                {monthMarginPct.toFixed(1)}%
                               </td>
                               <td className="p-3.5">
                                 <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -2349,9 +2397,10 @@ export default function AdminPage() {
                                   <Eye className="w-3.5 h-3.5" />
                                   <span>عرض فواتير الشهر ({month.ordersCount})</span>
                                 </button>
-                              </td>
-                            </tr>
-                          ))
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -3071,7 +3120,7 @@ export default function AdminPage() {
               {/* Report Summary Cards */}
               {detailedReport && (
                 <div className="space-y-6">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
                     <div className="glass-panel p-4 rounded-xl border border-white/5">
                       <span className="text-[10px] text-gray-400 block">إجمالي الإيرادات للفترة</span>
                       <span className="text-xl font-bold text-cyan-400 font-mono mt-1 block">
@@ -3085,15 +3134,30 @@ export default function AdminPage() {
                       </span>
                     </div>
                     <div className="glass-panel p-4 rounded-xl border border-white/5">
-                      <span className="text-[10px] text-gray-400 block">صافي الأرباح المحققة</span>
+                      <span className="text-[10px] text-gray-400 block">صافي الربح (قبل المصروفات)</span>
                       <span className="text-xl font-bold text-emerald-400 font-mono mt-1 block">
                         EGP {detailedReport.summary.overallNetProfit.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="glass-panel p-4 rounded-xl border border-rose-500/20">
+                      <span className="text-[10px] text-gray-400 block">إجمالي المصروفات</span>
+                      <span className="text-xl font-bold text-rose-400 font-mono mt-1 block">
+                        EGP {(detailedReport.summary.totalExpenses ?? 0).toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="glass-panel p-4 rounded-xl border border-teal-500/20">
+                      <span className="text-[10px] text-gray-400 block">صافي الربح بعد المصروفات</span>
+                      <span className={`text-xl font-bold font-mono mt-1 block ${(detailedReport.summary.netProfitAfterExpenses ?? detailedReport.summary.overallNetProfit) >= 0 ? 'text-teal-300' : 'text-rose-400'}`}>
+                        EGP {(detailedReport.summary.netProfitAfterExpenses ?? detailedReport.summary.overallNetProfit).toFixed(2)}
                       </span>
                     </div>
                     <div className="glass-panel p-4 rounded-xl border border-white/5">
                       <span className="text-[10px] text-gray-400 block">نسبة هامش الربح الإجمالي</span>
                       <span className="text-xl font-bold text-purple-300 font-mono mt-1 block">
                         {detailedReport.summary.overallMarginPct}%
+                      </span>
+                      <span className="text-[9px] text-gray-500 block mt-0.5">
+                        (صافي الربح ÷ صافي الإيرادات) × 100
                       </span>
                     </div>
                   </div>

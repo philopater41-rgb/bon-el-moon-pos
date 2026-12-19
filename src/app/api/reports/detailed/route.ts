@@ -187,6 +187,23 @@ export async function GET(request: Request) {
     const overallNetProfit = totalNetRevenue - totalCOGS;
     const overallMargin = totalNetRevenue > 0 ? (overallNetProfit / totalNetRevenue) * 100 : 0;
 
+    // Fetch operating expenses (PAYOUTs excluding return payouts) for the exact same date range
+    const expenseRows = await prisma.cashTransaction.findMany({
+      where: {
+        type: 'PAYOUT',
+        createdAt: {
+          gte: startDate,
+          lte: endDate,
+        },
+      },
+      select: { amount: true, reason: true },
+    });
+    const totalExpenses = expenseRows
+      .filter((e) => !e.reason?.startsWith('مرتجع فاتورة'))
+      .reduce((sum, e) => sum + e.amount, 0);
+    const netProfitAfterExpenses = overallNetProfit - totalExpenses;
+    const netAfterExpensesMargin = totalNetRevenue > 0 ? (netProfitAfterExpenses / totalNetRevenue) * 100 : 0;
+
     return NextResponse.json({
       summary: {
         totalOrders: totalCompletedOrders,
@@ -196,6 +213,9 @@ export async function GET(request: Request) {
         totalCOGS: Number(totalCOGS.toFixed(2)),
         overallNetProfit: Number(overallNetProfit.toFixed(2)),
         overallMarginPct: Number(overallMargin.toFixed(1)),
+        totalExpenses: Number(totalExpenses.toFixed(2)),
+        netProfitAfterExpenses: Number(netProfitAfterExpenses.toFixed(2)),
+        netAfterExpensesMarginPct: Number(netAfterExpensesMargin.toFixed(1)),
         avgTicket: totalCompletedOrders > 0 ? Number((totalNetRevenue / totalCompletedOrders).toFixed(2)) : 0,
       },
       paymentBreakdown,
