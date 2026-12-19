@@ -3183,7 +3183,7 @@ export default function AdminPage() {
                             <tr key={it.id} className="hover:bg-white/5">
                               <td className="p-3 font-semibold text-white"><button type="button" className="text-cyan-300 underline" onClick={() => void openItemSales(it.id, it.name)}>{it.name}</button></td>
                               <td className="p-3 text-gray-400">{it.categoryName}</td>
-                              <td className="p-3 font-bold text-white">{it.qtySold}</td>
+                              <td className="p-3 font-bold text-white font-mono">{Number(it.qtySold.toFixed(3))}</td>
                               <td className="p-3 font-mono text-cyan-400">EGP {it.grossRevenue.toFixed(2)}</td>
                               <td className="p-3 font-mono text-amber-400">EGP {it.totalCost.toFixed(2)}</td>
                               <td className="p-3 font-mono font-bold text-emerald-400">EGP {it.netProfit.toFixed(2)}</td>

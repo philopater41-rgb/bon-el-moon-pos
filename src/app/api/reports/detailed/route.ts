@@ -177,6 +177,7 @@ export async function GET(request: Request) {
       const margin = it.grossRevenue > 0 ? (it.netProfit / it.grossRevenue) * 100 : 0;
       return {
         ...it,
+        qtySold: Number(it.qtySold.toFixed(3)),
         grossRevenue: Number(it.grossRevenue.toFixed(2)),
         totalCost: Number(it.totalCost.toFixed(2)),
         netProfit: Number(it.netProfit.toFixed(2)),
