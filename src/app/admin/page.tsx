@@ -102,6 +102,19 @@ interface PaymentBreakdown {
 }
 
 const usesKgStock = (mat: { purchaseUnit: string; deductUnit: string; conversionFactor: number } | null | undefined) => Boolean(mat && mat.purchaseUnit === 'kg' && mat.deductUnit === 'g' && mat.conversionFactor === 1000);
+const isWeightDeductUnit = (unit?: string | null): unit is 'kg' | 'g' => unit === 'kg' || unit === 'g';
+const toDeductQuantity = (qty: number, displayUnit: string | undefined, deductUnit: string | undefined): number => {
+  if (!Number.isFinite(qty)) return 0;
+  if (displayUnit === 'g' && deductUnit === 'kg') return qty / 1000;
+  if (displayUnit === 'kg' && deductUnit === 'g') return qty * 1000;
+  return qty;
+};
+const convertDisplayQuantity = (raw: string, fromUnit: 'kg' | 'g', toUnit: 'kg' | 'g'): string => {
+  const num = parseFloat(raw);
+  if (!raw || !Number.isFinite(num) || fromUnit === toUnit) return raw;
+  const converted = fromUnit === 'kg' ? num * 1000 : num / 1000;
+  return String(Number(converted.toFixed(6)));
+};
 
 interface ProductCostItem {
   stockMode?: string;
@@ -264,7 +277,7 @@ export default function AdminPage() {
   const [newItemMargin, setNewItemMargin] = useState('');
   const [showNewItemRecipeSection, setShowNewItemRecipeSection] = useState(false);
   const [newItemIngredients, setNewItemIngredients] = useState<
-    Array<{ rawMaterialId: string; quantity: string; customUnitCost?: string }>
+    Array<{ rawMaterialId: string; quantity: string; unit?: 'kg' | 'g'; customUnitCost?: string }>
   >([]);
   // Edit Menu Item State
   const [showEditItemModal, setShowEditItemModal] = useState(false);
@@ -288,7 +301,7 @@ export default function AdminPage() {
   const [editItemMargin, setEditItemMargin] = useState('');
   const [showEditItemRecipeSection, setShowEditItemRecipeSection] = useState(false);
   const [editItemIngredients, setEditItemIngredients] = useState<
-    Array<{ rawMaterialId: string; quantity: string; customUnitCost?: string }>
+    Array<{ rawMaterialId: string; quantity: string; unit?: 'kg' | 'g'; customUnitCost?: string }>
   >([]);
 
   // 6. Inventory & Wastage State
@@ -1151,10 +1164,13 @@ export default function AdminPage() {
     try {
       const validRecipe = newItemIngredients
         .filter((r) => r.rawMaterialId && parseFloat(r.quantity) > 0)
-        .map((r) => ({
-          rawMaterialId: r.rawMaterialId,
-          quantity: parseFloat(r.quantity),
-        }));
+        .map((r) => {
+          const mat = rawMaterials.find((m) => m.id === r.rawMaterialId);
+          return {
+            rawMaterialId: r.rawMaterialId,
+            quantity: toDeductQuantity(parseFloat(r.quantity), r.unit, mat?.deductUnit),
+          };
+        });
 
       const res = await fetch('/api/items', {
         method: 'POST',
@@ -1249,7 +1265,11 @@ export default function AdminPage() {
     }
     if (pending && pending.itemId !== selectedItemToEdit.id) { triggerAlert('error', 'تحقق أولاً من عملية التحضير السابقة بإعادة المحاولة لنفس الصنف'); return; }
     if (!pending) {
-      const canonical = (rows: Array<{ rawMaterialId?: string; quantity: string | number }>) => rows.map(row => `${row.rawMaterialId || ''}:${Number(row.quantity)}`).sort().join('|');
+      const canonical = (rows: Array<{ rawMaterialId?: string; quantity: string | number; unit?: 'kg' | 'g' }>) => rows.map(row => {
+        const mat = rawMaterials.find((m) => m.id === row.rawMaterialId);
+        const qty = toDeductQuantity(Number(row.quantity), row.unit, mat?.deductUnit);
+        return `${row.rawMaterialId || ''}:${qty}`;
+      }).sort().join('|');
       const savedIngredients = selectedItemToEdit.ingredients.filter(ing => ing.rawMaterialId && ing.rawMaterialId !== selectedItemToEdit.stock?.materialId);
       if (editStockMode !== selectedItemToEdit.stockMode || canonical(editItemIngredients) !== canonical(savedIngredients)) {
         triggerAlert('error', 'احفظ تغييرات طريقة المخزون أو الوصفة أولاً، ثم افتح الصنف وسجل التحضير.');
@@ -1294,10 +1314,13 @@ export default function AdminPage() {
     try {
       const validRecipe = editItemIngredients
         .filter((r) => r.rawMaterialId && parseFloat(r.quantity) > 0)
-        .map((r) => ({
-          rawMaterialId: r.rawMaterialId,
-          quantity: parseFloat(r.quantity),
-        }));
+        .map((r) => {
+          const mat = rawMaterials.find((m) => m.id === r.rawMaterialId);
+          return {
+            rawMaterialId: r.rawMaterialId,
+            quantity: toDeductQuantity(parseFloat(r.quantity), r.unit, mat?.deductUnit),
+          };
+        });
 
       const res = await fetch('/api/items', {
         method: 'PUT',
@@ -4007,7 +4030,8 @@ export default function AdminPage() {
                             const effectiveUnitCost = ing.customUnitCost !== undefined && ing.customUnitCost !== ''
                               ? parseFloat(ing.customUnitCost) || 0
                               : defaultCostPerDeduct;
-                            const rowCost = effectiveUnitCost * (parseFloat(ing.quantity) || 0);
+                            const displayUnit = isWeightDeductUnit(mat?.deductUnit) ? (ing.unit || mat.deductUnit) : mat?.deductUnit;
+                            const rowCost = effectiveUnitCost * toDeductQuantity(parseFloat(ing.quantity) || 0, displayUnit, mat?.deductUnit);
 
                             return (
                               <div key={idx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-slate-900 p-2.5 rounded-xl border border-white/5 text-xs">
@@ -4020,6 +4044,7 @@ export default function AdminPage() {
                                       const newMatId = e.target.value;
                                       updated[idx].rawMaterialId = newMatId;
                                       const selectedMat = rawMaterials.find((m) => m.id === newMatId);
+                                      updated[idx].unit = isWeightDeductUnit(selectedMat?.deductUnit) ? selectedMat.deductUnit : undefined;
                                       const uCost = selectedMat && selectedMat.conversionFactor > 0 ? (selectedMat.costPerPurchaseUnit || 0) / selectedMat.conversionFactor : 0;
                                       updated[idx].customUnitCost = uCost > 0 ? uCost.toFixed(3) : '';
                                       setNewItemIngredients(updated);
@@ -4035,13 +4060,13 @@ export default function AdminPage() {
                                   </select>
                                 </div>
 
-                                {/* Quantity Input */}
-                                <div className="w-28 flex items-center gap-1 bg-slate-800 border border-white/10 rounded-lg px-2 py-1">
+                                {/* Quantity Input with kg/g toggle */}
+                                <div className="w-36 flex items-center gap-1 bg-slate-800 border border-white/10 rounded-lg px-2 py-1">
                                   <input
                                     required
                                     type="number"
                                     step="any"
-                                    min="0.001"
+                                    min="0.0001"
                                     placeholder="الكمية"
                                     value={ing.quantity}
                                     onChange={(e) => {
@@ -4051,9 +4076,28 @@ export default function AdminPage() {
                                     }}
                                     className="w-full bg-transparent text-xs text-white text-right outline-none font-mono"
                                   />
-                                  <span className="text-[10px] text-gray-400 font-mono whitespace-nowrap">
-                                    {mat?.deductUnit || ''}
-                                  </span>
+                                  {isWeightDeductUnit(mat?.deductUnit) ? (
+                                    <select
+                                      aria-label="وحدة المكون"
+                                      value={displayUnit}
+                                      onChange={(e) => {
+                                        const nextUnit = e.target.value as 'kg' | 'g';
+                                        const prevUnit = (displayUnit || mat.deductUnit) as 'kg' | 'g';
+                                        const updated = [...newItemIngredients];
+                                        updated[idx].quantity = convertDisplayQuantity(updated[idx].quantity, prevUnit, nextUnit);
+                                        updated[idx].unit = nextUnit;
+                                        setNewItemIngredients(updated);
+                                      }}
+                                      className="bg-slate-700 text-[10px] text-amber-300 font-mono rounded px-1 py-0.5 outline-none cursor-pointer"
+                                    >
+                                      <option value="g">g</option>
+                                      <option value="kg">kg</option>
+                                    </select>
+                                  ) : (
+                                    <span className="text-[10px] text-gray-400 font-mono whitespace-nowrap">
+                                      {mat?.deductUnit || ''}
+                                    </span>
+                                  )}
                                 </div>
 
                                 {/* Editable Unit Cost */}
@@ -4102,7 +4146,7 @@ export default function AdminPage() {
                           const effectiveUnitCost = ing.customUnitCost !== undefined && ing.customUnitCost !== ''
                             ? parseFloat(ing.customUnitCost) || 0
                             : defaultCostPerDeduct;
-                          return sum + effectiveUnitCost * (parseFloat(ing.quantity) || 0);
+                          return sum + effectiveUnitCost * toDeductQuantity(parseFloat(ing.quantity) || 0, ing.unit, mat?.deductUnit);
                         }, 0);
 
                         return (
@@ -4353,7 +4397,8 @@ export default function AdminPage() {
                             const effectiveUnitCost = ing.customUnitCost !== undefined && ing.customUnitCost !== ''
                               ? parseFloat(ing.customUnitCost) || 0
                               : defaultCostPerDeduct;
-                            const rowCost = effectiveUnitCost * (parseFloat(ing.quantity) || 0);
+                            const displayUnit = isWeightDeductUnit(mat?.deductUnit) ? (ing.unit || mat.deductUnit) : mat?.deductUnit;
+                            const rowCost = effectiveUnitCost * toDeductQuantity(parseFloat(ing.quantity) || 0, displayUnit, mat?.deductUnit);
 
                             return (
                               <div key={idx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-slate-900 p-2.5 rounded-xl border border-white/5 text-xs">
@@ -4366,6 +4411,7 @@ export default function AdminPage() {
                                       const newMatId = e.target.value;
                                       updated[idx].rawMaterialId = newMatId;
                                       const selectedMat = rawMaterials.find((m) => m.id === newMatId);
+                                      updated[idx].unit = isWeightDeductUnit(selectedMat?.deductUnit) ? selectedMat.deductUnit : undefined;
                                       const uCost = selectedMat && selectedMat.conversionFactor > 0 ? (selectedMat.costPerPurchaseUnit || 0) / selectedMat.conversionFactor : 0;
                                       updated[idx].customUnitCost = uCost > 0 ? uCost.toFixed(3) : '';
                                       setEditItemIngredients(updated);
@@ -4381,13 +4427,13 @@ export default function AdminPage() {
                                   </select>
                                 </div>
 
-                                {/* Quantity Input */}
-                                <div className="w-28 flex items-center gap-1 bg-slate-800 border border-white/10 rounded-lg px-2 py-1">
+                                {/* Quantity Input with kg/g toggle */}
+                                <div className="w-36 flex items-center gap-1 bg-slate-800 border border-white/10 rounded-lg px-2 py-1">
                                   <input
                                     required
                                     type="number"
                                     step="any"
-                                    min="0.001"
+                                    min="0.0001"
                                     placeholder="الكمية"
                                     value={ing.quantity}
                                     onChange={(e) => {
@@ -4397,9 +4443,28 @@ export default function AdminPage() {
                                     }}
                                     className="w-full bg-transparent text-xs text-white text-right outline-none font-mono"
                                   />
-                                  <span className="text-[10px] text-gray-400 font-mono whitespace-nowrap">
-                                    {mat?.deductUnit || ''}
-                                  </span>
+                                  {isWeightDeductUnit(mat?.deductUnit) ? (
+                                    <select
+                                      aria-label="وحدة المكون"
+                                      value={displayUnit}
+                                      onChange={(e) => {
+                                        const nextUnit = e.target.value as 'kg' | 'g';
+                                        const prevUnit = (displayUnit || mat.deductUnit) as 'kg' | 'g';
+                                        const updated = [...editItemIngredients];
+                                        updated[idx].quantity = convertDisplayQuantity(updated[idx].quantity, prevUnit, nextUnit);
+                                        updated[idx].unit = nextUnit;
+                                        setEditItemIngredients(updated);
+                                      }}
+                                      className="bg-slate-700 text-[10px] text-amber-300 font-mono rounded px-1 py-0.5 outline-none cursor-pointer"
+                                    >
+                                      <option value="g">g</option>
+                                      <option value="kg">kg</option>
+                                    </select>
+                                  ) : (
+                                    <span className="text-[10px] text-gray-400 font-mono whitespace-nowrap">
+                                      {mat?.deductUnit || ''}
+                                    </span>
+                                  )}
                                 </div>
 
                                 {/* Editable Unit Cost */}
@@ -4448,7 +4513,7 @@ export default function AdminPage() {
                           const effectiveUnitCost = ing.customUnitCost !== undefined && ing.customUnitCost !== ''
                             ? parseFloat(ing.customUnitCost) || 0
                             : defaultCostPerDeduct;
-                          return sum + effectiveUnitCost * (parseFloat(ing.quantity) || 0);
+                          return sum + effectiveUnitCost * toDeductQuantity(parseFloat(ing.quantity) || 0, ing.unit, mat?.deductUnit);
                         }, 0);
 
                         return (
