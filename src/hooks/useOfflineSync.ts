@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAppStore } from '@/lib/store';
 import { offlineDB } from '@/lib/dexie';
+import { syncPendingAdminActions } from '@/lib/offline-admin';
 
 export function useOfflineSync() {
   const { isOnline, setIsOnline } = useAppStore();
@@ -130,6 +131,7 @@ export function useOfflineSync() {
       setSyncing(false);
       refreshPendingCount();
     }
+    void syncPendingAdminActions();
   }, [isOnline, refreshPendingCount]);
 
   // Automatically trigger sync when coming online

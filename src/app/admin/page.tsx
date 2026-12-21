@@ -5,6 +5,14 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { addCalendarDays, cairoDateKey } from '@/lib/cairo-date';
 import { markupPercent, priceFromMarkup, costFromMarkup } from '@/lib/pricing';
+import {
+  countPendingAdminActions,
+  enqueueAdminAction,
+  isOfflineNetworkError,
+  loadAdminCache,
+  saveAdminCache,
+  syncPendingAdminActions,
+} from '@/lib/offline-admin';
 import type { Supplier, Customer, DiscountReason, RawMaterial, PurchaseInvoice, PurchaseInvoiceItem, WastageLog } from '@prisma/client';
 import { useAppStore } from '@/lib/store';
 import { 
@@ -147,7 +155,36 @@ interface ProductCostItem {
 
 export default function AdminPage() {
   const router = useRouter();
-  const { user, logout } = useAppStore();
+  const { user, logout, isOnline } = useAppStore();
+  const [pendingAdminCount, setPendingAdminCount] = useState(0);
+  const [adminSyncError, setAdminSyncError] = useState('');
+  const [adminSyncing, setAdminSyncing] = useState(false);
+
+  const runAdminSync = useCallback(async () => {
+    setAdminSyncing(true);
+    try {
+      const result = await syncPendingAdminActions();
+      setAdminSyncError(result.error || '');
+      setPendingAdminCount(await countPendingAdminActions());
+      return result;
+    } finally {
+      setAdminSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const refreshQueue = () => { void countPendingAdminActions().then(setPendingAdminCount); };
+    const onOnline = () => { void runAdminSync(); };
+    refreshQueue();
+    window.addEventListener('bon-admin-queue-changed', refreshQueue);
+    window.addEventListener('online', onOnline);
+    const timer = window.setInterval(() => { if (navigator.onLine) void runAdminSync(); }, 20000);
+    return () => {
+      window.removeEventListener('bon-admin-queue-changed', refreshQueue);
+      window.removeEventListener('online', onOnline);
+      window.clearInterval(timer);
+    };
+  }, [runAdminSync]);
 
   // Active Navigation Tab
   const [activeTab, setActiveTab] = useState<
@@ -469,9 +506,30 @@ export default function AdminPage() {
         setDiscountsBreakdown(data.discountsBreakdown || []);
         setReturnsLog(data.returnsLog || []);
         setWastageLogs(data.wastageLog || []);
+        void saveAdminCache('analytics', data);
+      } else {
+        throw new Error('analytics unavailable');
       }
     } catch (e) {
       console.error(e);
+      const cached = await loadAdminCache<{
+        kpis: KPIState;
+        paymentBreakdown?: PaymentBreakdown;
+        topSellingItems?: TopSellingItem[];
+        topSellingItemsByPeriod?: { today: TopSellingItem[]; month: TopSellingItem[]; all: TopSellingItem[] };
+        discountsBreakdown?: Array<{ reason: string; count: number; totalAmount: number }>;
+        returnsLog?: ReturnView[];
+        wastageLog?: WastageSummary[];
+      }>('analytics');
+      if (cached?.data) {
+        setKpis(cached.data.kpis);
+        setPayments(cached.data.paymentBreakdown || { cash: 0, visa: 0, instapay: 0, vodafoneCash: 0, cashOut: 0 });
+        setTopItems(cached.data.topSellingItems || []);
+        if (cached.data.topSellingItemsByPeriod) setTopItemsByPeriod(cached.data.topSellingItemsByPeriod);
+        setDiscountsBreakdown(cached.data.discountsBreakdown || []);
+        setReturnsLog(cached.data.returnsLog || []);
+        setWastageLogs(cached.data.wastageLog || []);
+      }
     } finally {
       setLoadingAnalytics(false);
     }
@@ -527,9 +585,18 @@ export default function AdminPage() {
         setProductCosts(data.items || []);
         setBarcodeAvailable(data.barcodeAvailable !== false);
         setTotalTodayProfit(data.totalTodayProfit || 0);
+        void saveAdminCache('productCosts', data);
+      } else {
+        throw new Error('productCosts unavailable');
       }
     } catch (e) {
       console.error(e);
+      const cached = await loadAdminCache<{ items?: ProductCostItem[]; barcodeAvailable?: boolean; totalTodayProfit?: number }>('productCosts');
+      if (cached?.data) {
+        setProductCosts(cached.data.items || []);
+        setBarcodeAvailable(cached.data.barcodeAvailable !== false);
+        setTotalTodayProfit(cached.data.totalTodayProfit || 0);
+      }
     } finally {
       setLoadingCosts(false);
     }
@@ -544,9 +611,14 @@ export default function AdminPage() {
       if (res.ok) {
         const data = await res.json();
         setRawMaterials(data.rawMaterials || []);
+        void saveAdminCache('inventory', data);
+      } else {
+        throw new Error('inventory unavailable');
       }
     } catch (e) {
       console.error(e);
+      const cached = await loadAdminCache<{ rawMaterials?: Array<RawMaterial & { isCompositeMarker?: boolean }> }>('inventory');
+      if (cached?.data) setRawMaterials(cached.data.rawMaterials || []);
     } finally {
       setLoadingInventory(false);
     }
@@ -862,8 +934,16 @@ export default function AdminPage() {
     catch { setCurrentDrawer(null); }
   }, []);
   const fetchExpenseSummary = useCallback(async () => {
-    try { const response = await fetch('/api/shifts/expenses?summary=1', { cache: 'no-store' }); if (!response.ok) throw new Error(); setExpenseSummary(await response.json()); }
-    catch { setExpenseSummary(null); }
+    try {
+      const response = await fetch('/api/shifts/expenses?summary=1', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setExpenseSummary(data);
+      void saveAdminCache('expenseSummary', data);
+    } catch {
+      const cached = await loadAdminCache<{ days: Record<string, number>; months: Record<string, number> }>('expenseSummary');
+      setExpenseSummary(cached?.data || null);
+    }
   }, []);
   const fetchCreditPayments = useCallback(async (date: string) => {
     setCreditPaymentsLoading(true); setCreditPaymentsError('');
@@ -1051,6 +1131,9 @@ export default function AdminPage() {
   const handleEditRawMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMaterialToEdit || !editMatName.trim()) return;
+    const factor = usesKgStock(selectedMaterialToEdit) ? 1000 : 1;
+    const nextStockQty = (parseFloat(editMatStockQty) || 0) * factor;
+    const delta = nextStockQty - selectedMaterialToEdit.stockQty;
     try {
       const res = await fetch('/api/inventory', {
         method: 'PATCH',
@@ -1061,8 +1144,8 @@ export default function AdminPage() {
           purchaseUnit: editMatPurchaseUnit.trim(),
           deductUnit: editMatDeductUnit.trim(),
           conversionFactor: parseFloat(editMatConversion) || 1,
-          ...((parseFloat(editMatStockQty) || 0) * (usesKgStock(selectedMaterialToEdit) ? 1000 : 1) !== selectedMaterialToEdit.stockQty ? { stockQty: (parseFloat(editMatStockQty) || 0) * (usesKgStock(selectedMaterialToEdit) ? 1000 : 1), expectedStockQty: selectedMaterialToEdit.stockQty } : {}),
-          minStockLevel: (parseFloat(editMatMinStock) || 0) * (usesKgStock(selectedMaterialToEdit) ? 1000 : 1),
+          ...(delta !== 0 ? { stockQty: nextStockQty, expectedStockQty: selectedMaterialToEdit.stockQty } : {}),
+          minStockLevel: (parseFloat(editMatMinStock) || 0) * factor,
           costPerPurchaseUnit: parseFloat(editMatCost) || 0,
         }),
       });
@@ -1074,6 +1157,18 @@ export default function AdminPage() {
       fetchInventory();
       fetchProductCosts();
     } catch (caught: unknown) {
+      if (isOfflineNetworkError(caught) && delta > 0) {
+        await enqueueAdminAction({
+          type: 'RESTOCK',
+          label: `تزويد ${selectedMaterialToEdit.name} (+${(delta / factor).toFixed(3)})`,
+          payload: { rawMaterialId: selectedMaterialToEdit.id, deductDelta: delta, amount: 0 },
+        });
+        setRawMaterials(prev => prev.map(m => m.id === selectedMaterialToEdit.id ? { ...m, stockQty: m.stockQty + delta } : m));
+        setShowEditMaterialModal(false);
+        setSelectedMaterialToEdit(null);
+        triggerAlert('success', 'تم حفظ زيادة المخزون محلياً (أوفلاين) — سيتم رفعها تلقائياً عند عودة الإنترنت.');
+        return;
+      }
       const err = caught instanceof Error ? caught : new Error(String(caught));
       triggerAlert('error', err.message);
     }
@@ -1161,30 +1256,30 @@ export default function AdminPage() {
       triggerAlert('error', 'يرجى إدخال اسم الصنف والقسم وسعر البيع');
       return;
     }
+    const validRecipe = newItemIngredients
+      .filter((r) => r.rawMaterialId && parseFloat(r.quantity) > 0)
+      .map((r) => {
+        const mat = rawMaterials.find((m) => m.id === r.rawMaterialId);
+        return {
+          rawMaterialId: r.rawMaterialId,
+          quantity: toDeductQuantity(parseFloat(r.quantity), r.unit, mat?.deductUnit),
+        };
+      });
+    const itemPayload = {
+      name: newItemName.trim(),
+      barcode: newItemBarcode.trim(),
+      ...(newStockQty !== '' ? { stock: { quantity: newStockQty, unit: newStockUnit, minimum: newStockMin } } : {}),
+      price: parseFloat(newItemPrice) || 0,
+      cost: parseFloat(newItemCost) || 0,
+      operatingCost: parseFloat(newOperatingCost) || 0,
+      categoryName: newItemCategory.trim(),
+      recipe: validRecipe,
+    };
     try {
-      const validRecipe = newItemIngredients
-        .filter((r) => r.rawMaterialId && parseFloat(r.quantity) > 0)
-        .map((r) => {
-          const mat = rawMaterials.find((m) => m.id === r.rawMaterialId);
-          return {
-            rawMaterialId: r.rawMaterialId,
-            quantity: toDeductQuantity(parseFloat(r.quantity), r.unit, mat?.deductUnit),
-          };
-        });
-
       const res = await fetch('/api/items', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: newItemName.trim(),
-          barcode: newItemBarcode.trim(),
-          ...(newStockQty !== '' ? { stock: { quantity: newStockQty, unit: newStockUnit, minimum: newStockMin } } : {}),
-          price: parseFloat(newItemPrice) || 0,
-          cost: parseFloat(newItemCost) || 0,
-          operatingCost: parseFloat(newOperatingCost) || 0,
-          categoryName: newItemCategory.trim(),
-          recipe: validRecipe,
-        }),
+        body: JSON.stringify(itemPayload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'فشل إضافة الصنف');
@@ -1202,6 +1297,47 @@ export default function AdminPage() {
       setNewItemIngredients([]);
       fetchProductCosts();
     } catch (caught: unknown) {
+      if (isOfflineNetworkError(caught)) {
+        const localAction = await enqueueAdminAction({
+          type: 'CREATE_ITEM',
+          label: `صنف جديد: ${itemPayload.name}`,
+          payload: itemPayload as unknown as Record<string, unknown>,
+        });
+        setProductCosts(prev => [{
+          id: localAction.id,
+          name: `${itemPayload.name} (بانتظار المزامنة)`,
+          barcode: itemPayload.barcode || null,
+          stockMode: 'RECIPE',
+          stock: null,
+          categoryName: itemPayload.categoryName,
+          price: itemPayload.price,
+          cost: itemPayload.cost,
+          operatingCost: itemPayload.operatingCost,
+          unitCost: itemPayload.cost + itemPayload.operatingCost,
+          profitPerUnit: itemPayload.price - (itemPayload.cost + itemPayload.operatingCost),
+          profitMarginPct: itemPayload.price > 0 ? ((itemPayload.price - (itemPayload.cost + itemPayload.operatingCost)) / itemPayload.price) * 100 : 0,
+          markupPct: itemPayload.cost + itemPayload.operatingCost > 0 ? ((itemPayload.price - (itemPayload.cost + itemPayload.operatingCost)) / (itemPayload.cost + itemPayload.operatingCost)) * 100 : 0,
+          hasRecipe: itemPayload.recipe.length > 0,
+          ingredients: [],
+          qtySoldToday: 0,
+          totalRevenueToday: 0,
+          totalCostToday: 0,
+          totalProfitToday: 0,
+        }, ...prev]);
+        setShowAddItemModal(false);
+        setNewItemName('');
+        setNewItemBarcode('');
+        setNewStockQty(''); setNewStockUnit('unit'); setNewStockMin('0');
+        setNewItemCategory('');
+        setNewItemCost('');
+        setNewOperatingCost('');
+        setNewItemPrice('');
+        setNewItemMargin('');
+        setShowNewItemRecipeSection(false);
+        setNewItemIngredients([]);
+        triggerAlert('success', `تم حفظ صنف "${itemPayload.name}" محلياً (أوفلاين) — سيتم رفعه تلقائياً عند عودة الإنترنت.`);
+        return;
+      }
       const err = caught instanceof Error ? caught : new Error(String(caught));
       triggerAlert('error', err.message);
     }
@@ -1375,9 +1511,18 @@ export default function AdminPage() {
         setExpenses(data.expenses || []);
         setExpensesTodayTotal(data.todayTotal || 0);
         setExpensesGrandTotal(data.grandTotal || 0);
+        void saveAdminCache('expenses', data);
+      } else {
+        throw new Error('expenses unavailable');
       }
     } catch (e) {
       console.error('Error fetching expenses:', e);
+      const cached = await loadAdminCache<{ expenses?: Expense[]; todayTotal?: number; grandTotal?: number }>('expenses');
+      if (cached?.data) {
+        setExpenses(cached.data.expenses || []);
+        setExpensesTodayTotal(cached.data.todayTotal || 0);
+        setExpensesGrandTotal(cached.data.grandTotal || 0);
+      }
     } finally {
       setLoadingExpenses(false);
     }
@@ -1413,6 +1558,30 @@ export default function AdminPage() {
       void fetchCurrentDrawer();
       void fetchExpenseSummary();
     } catch (caught: unknown) {
+      if (isOfflineNetworkError(caught)) {
+        const amount = parseFloat(adminExpenseAmount);
+        const reason = adminExpenseReason.trim();
+        const localAction = await enqueueAdminAction({
+          type: 'EXPENSE',
+          label: `مصروف: ${reason} (${amount.toFixed(2)} ج)`,
+          payload: { amount, reason, type: 'PAYOUT' },
+        });
+        setExpenses(prev => [{
+          id: localAction.id,
+          shiftId: 'offline',
+          createdAt: localAction.createdAt,
+          reason: `${reason} (بانتظار المزامنة)`,
+          amount,
+          shift: { cashierName: user?.name || 'إدارة', user: { name: user?.name || 'إدارة' } },
+        }, ...prev]);
+        setExpensesTodayTotal(prev => prev + amount);
+        setExpensesGrandTotal(prev => prev + amount);
+        setAdminExpenseAmount('');
+        setAdminExpenseReason('');
+        setShowAddAdminExpenseModal(false);
+        triggerAlert('success', 'تم حفظ المصروف محلياً (أوفلاين) — سيتم رفعه تلقائياً عند عودة الإنترنت.');
+        return;
+      }
       const err = caught instanceof Error ? caught : new Error(String(caught));
       triggerAlert('error', err.message || 'خطأ في تسجيل المصروف');
     } finally {
@@ -1458,9 +1627,23 @@ export default function AdminPage() {
       const data = await res.json();
       setLedgerData(data);
       setLedgerLoaded(true);
+      void saveAdminCache('salesLedger', data);
     } catch (err) {
       console.error('Failed to fetch sales ledger:', err);
-      setLedgerError('تعذر تحديث سجل الفواتير؛ البيانات المعروضة من آخر تحديث ناجح.');
+      const cached = await loadAdminCache<{
+        grandTotals: LedgerSummary & { daysCount: number; monthsCount: number };
+        todaySummary?: LedgerDay | null;
+        monthSummary?: LedgerMonth | null;
+        days: LedgerDay[];
+        months: LedgerMonth[];
+      }>('salesLedger');
+      if (cached?.data) {
+        setLedgerData(cached.data);
+        setLedgerLoaded(true);
+        setLedgerError(`وضع أوفلاين — عرض آخر نسخة محفوظة (${new Date(cached.updatedAt).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}).`);
+      } else {
+        setLedgerError('تعذر تحديث سجل الفواتير؛ البيانات المعروضة من آخر تحديث ناجح.');
+      }
     } finally {
       setLoadingLedger(false);
     }
@@ -1637,6 +1820,16 @@ export default function AdminPage() {
           </div>
 
           <div className="flex items-center gap-3">
+            {(!isOnline || pendingAdminCount > 0) && (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200" title={adminSyncError || undefined}>
+                <span>{!isOnline ? 'أوفلاين (بيانات محفوظة)' : ''}{!isOnline && pendingAdminCount > 0 ? ' • ' : ''}{pendingAdminCount > 0 ? `معلق للمزامنة: ${pendingAdminCount}` : ''}</span>
+                {isOnline && pendingAdminCount > 0 && (
+                  <button type="button" disabled={adminSyncing} onClick={() => void runAdminSync()} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-amber-500 disabled:opacity-50">
+                    {adminSyncing ? 'جاري الرفع...' : 'مزامنة الآن'}
+                  </button>
+                )}
+              </div>
+            )}
             {lowStockCount > 0 && <button type="button" onClick={() => setActiveTab('inventory')} className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-300" aria-label={`تنبيه النواقص ${lowStockCount}`}><AlertTriangle className="inline h-4 w-4 ml-1" />النواقص: {lowStockCount}</button>}
             {(loadingAnalytics || loadingPurchases || loadingCustomers || loadingCosts || loadingInventory || loadingLedger || loadingExpenses || loadingReport) && (
               <NeonBadge label="جاري تحديث البيانات..." />

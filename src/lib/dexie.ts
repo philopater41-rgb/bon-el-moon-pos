@@ -153,6 +153,24 @@ export interface LocalOrderReturn {
   syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';
 }
 
+export interface AdminCacheEntry {
+  key: string;
+  data: unknown;
+  updatedAt: string;
+}
+
+export type AdminActionType = 'EXPENSE' | 'RESTOCK' | 'CREATE_ITEM';
+
+export interface PendingAdminAction {
+  id: string;
+  type: AdminActionType;
+  label: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';
+  lastError?: string;
+}
+
 class BonElMoonOfflineDB extends Dexie {
   categories!: DexieTable<LocalCategory, string>;
   items!: DexieTable<LocalItem, string>;
@@ -165,6 +183,8 @@ class BonElMoonOfflineDB extends Dexie {
   discountReasons!: DexieTable<LocalDiscountReason, string>;
   orderReturns!: DexieTable<LocalOrderReturn, string>;
   inventory!: DexieTable<LocalInventoryMaterial, string>;
+  adminCache!: DexieTable<AdminCacheEntry, string>;
+  pendingAdminActions!: DexieTable<PendingAdminAction, string>;
 
   constructor() {
     super('BonElMoonOfflineDB');
@@ -190,6 +210,10 @@ class BonElMoonOfflineDB extends Dexie {
       orderReturns: 'id, orderId, shiftId, syncStatus, createdAt',
     });
     this.version(3).stores({ inventory: 'id' });
+    this.version(4).stores({
+      adminCache: 'key',
+      pendingAdminActions: 'id, type, syncStatus, createdAt',
+    });
   }
 }
 
