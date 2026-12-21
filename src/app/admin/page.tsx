@@ -24,6 +24,7 @@ import {
   Eye, Printer, Database
 } from 'lucide-react';
 import { NeonSpinner, NeonBadge } from '@/components/NeonSpinner';
+import { UsersSettingsTab } from '@/components/UsersSettingsTab';
 
 const subscribeHydration = () => () => {};
 const getClientSnapshot = () => true;
@@ -188,7 +189,7 @@ export default function AdminPage() {
 
   // Active Navigation Tab
   const [activeTab, setActiveTab] = useState<
-    'dashboard' | 'invoices-ledger' | 'purchases' | 'customers' | 'returns' | 'expenses' | 'profitability' | 'inventory' | 'reports' | 'backup'
+    'dashboard' | 'invoices-ledger' | 'purchases' | 'customers' | 'returns' | 'expenses' | 'profitability' | 'inventory' | 'reports' | 'users' | 'backup'
   >('dashboard');
 
   const [alertMsg, setAlertMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -1732,8 +1733,8 @@ export default function AdminPage() {
 
   return (
     <div className="flex h-screen bg-[#0c0907] text-gray-200 text-right overflow-hidden" dir="rtl">
-      {/* Sidebar Navigation */}
-      <aside className="w-64 bg-[#1c140f] border-l border-white/5 flex flex-col justify-between shrink-0 p-4">
+      {/* Sidebar Navigation (Espresso Brown + Honey Gold) */}
+      <aside className="coffee-sidebar w-64 bg-[#231711] border-l border-[#3b281c] flex flex-col justify-between shrink-0 p-4">
         <div className="space-y-6">
           {/* Logo Brand */}
           <div className="flex items-center gap-3 px-2">
@@ -1758,6 +1759,7 @@ export default function AdminPage() {
               { id: 'profitability', label: 'التكلفة والمكسب الحقيقي', icon: DollarSign },
               { id: 'inventory', label: 'المخزون وتسجيل الهالك', icon: Package },
               { id: 'reports', label: 'التقارير المخصصة', icon: FileText },
+              { id: 'users', label: 'المستخدمين والصلاحيات', icon: Users },
               { id: 'backup', label: 'النسخ الاحتياطي', icon: Download },
             ] as const).map((item) => {
               const Icon = item.icon;
@@ -1799,10 +1801,10 @@ export default function AdminPage() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      {/* Main Content Area (Clean Warm White / Cream) */}
+      <main className="coffee-light-main flex-1 flex flex-col overflow-hidden bg-[#faf7f2]">
         {/* Header Bar */}
-        <header className="h-16 border-b border-white/5 bg-[#1c140f] px-6 flex items-center justify-between shrink-0">
+        <header className="h-16 border-b border-[#e6ddd1] bg-white px-6 flex items-center justify-between shrink-0">
           <div>
             <span className="text-xs text-gray-400">{todayLabel}</span>
             <h2 className="text-base font-bold text-white">
@@ -1815,6 +1817,7 @@ export default function AdminPage() {
               {activeTab === 'profitability' && 'التكلفة الحقيقية (COGS) وهوامش الربح للأصناف'}
               {activeTab === 'inventory' && 'جرد المخزن وتسجيل الهالك اليومي'}
               {activeTab === 'reports' && 'التقارير المفصلة والمبيعات المخصصة'}
+              {activeTab === 'users' && 'إدارة المستخدمين والصلاحيات'}
               {activeTab === 'backup' && 'النسخ الاحتياطي التلقائي وقاعدة البيانات'}
             </h2>
           </div>
@@ -3543,6 +3546,11 @@ export default function AdminPage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB: USERS & PERMISSIONS */}
+          {activeTab === 'users' && (
+            <UsersSettingsTab onAlert={triggerAlert} />
           )}
 
           {/* TAB 8: DATABASE BACKUP */}

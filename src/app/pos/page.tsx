@@ -1198,7 +1198,8 @@ export default function POSPage() {
     if (!selectedReturnOrder || !activeShift) return;
     const line = selectedReturnOrder.items.find(item => item.id === correctionLineId);
     const replacement = items.find(item => item.id === replacementItemId);
-    if (!line || !replacement || line.itemId === replacement.id) { triggerAlert('error', 'اختر السطر والصنف البديل'); return; }
+    if (!line || !replacement) { triggerAlert('error', 'اختر السطر والصنف البديل أولاً'); return; }
+    if (line.itemId === replacement.id) { triggerAlert('error', 'اختر صنفاً بديلاً مختلفاً عن الصنف الأصلي (لتعديل الكمية اعمل مرتجع وأضف الصنف الجديد في فاتورة جديدة)'); return; }
     if (selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length) { triggerAlert('error', 'التصحيح متاح فقط في وردية الفاتورة المفتوحة وقبل تسجيل أي مرتجع'); return; }
     const lineSum = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
     const originalGross = line.qty * line.unitPrice;
@@ -2277,6 +2278,27 @@ export default function POSPage() {
                     <p className="text-xs text-cyan-300">تصحيح صنف بعد التأكيد (كل كمية السطر، قبل المرتجعات وفي نفس الوردية)</p>
                     <select aria-label="السطر المراد تصحيحه" value={correctionLineId} onChange={e => setCorrectionLineId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر السطر الخطأ</option>{selectedReturnOrder.items.map(line => <option key={line.id} value={line.id}>{line.item.name} — {line.qty} — {line.totalPrice.toFixed(2)} ج {line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ')}</option>)}</select>
                     <select aria-label="الصنف البديل" value={replacementItemId} onChange={e => setReplacementItemId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر الصنف البديل</option>{[...items].sort((a,b) => a.name.localeCompare(b.name, 'ar')).map(item => <option key={item.id} value={item.id}>{item.name} — {item.price.toFixed(2)} ج</option>)}</select>
+                    {(() => {
+                      const line = selectedReturnOrder.items.find(item => item.id === correctionLineId);
+                      const replacement = items.find(item => item.id === replacementItemId);
+                      if (!line) return null;
+                      const unitLabel = line.item.name && Number.isInteger(line.qty) ? 'قطعة/وحدة' : 'كجم';
+                      if (!replacement) {
+                        return <p className="text-[11px] text-gray-300">الكمية التي سيتم استبدالها: <strong className="text-amber-300 font-mono">{line.qty}</strong> ({unitLabel})</p>;
+                      }
+                      if (replacement.id === line.itemId) {
+                        return <p className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2 text-[11px] text-rose-200">اختر صنفاً بديلاً مختلفاً عن «{line.item.name}».</p>;
+                      }
+                      const estNew = replacement.price * line.qty;
+                      const diff = Math.round((estNew - line.totalPrice) * 100) / 100;
+                      return (
+                        <div className="rounded-lg border border-cyan-500/30 bg-slate-900/70 p-2 text-[11px] text-gray-200 space-y-1">
+                          <div>الكمية البديلة: <strong className="text-white font-mono">{line.qty}</strong> {unitLabel} من <strong>{replacement.name}</strong></div>
+                          <div>قيمة البديل التقريبية (قبل خصم الفاتورة): <strong className="text-cyan-300 font-mono">{estNew.toFixed(2)} ج</strong> (سعر الوحدة {replacement.price.toFixed(2)} ج)</div>
+                          <div>الفرق المبدئي: <strong className={`font-mono ${diff > 0 ? 'text-amber-300' : diff < 0 ? 'text-emerald-300' : 'text-gray-300'}`}>{diff > 0 ? `تحصيل +${diff.toFixed(2)} ج` : diff < 0 ? `رد ${Math.abs(diff).toFixed(2)} ج` : '0.00 ج'}</strong></div>
+                        </div>
+                      );
+                    })()}
                     <button type="button" disabled={submittingReturn || !correctionLineId || !replacementItemId} onClick={() => void handleCorrectOrder()} className="rounded-lg bg-cyan-700 px-3 py-2 text-xs text-white disabled:opacity-40">مراجعة فرق السعر وتصحيح السطر</button>
                   </div>
 

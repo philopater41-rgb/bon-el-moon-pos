@@ -399,3 +399,144 @@ body {
 .animate-float {
   animation: float 2s ease-in-out infinite;
 }
+
+/* ============================================================================
+   Coffee Espresso & Honey Sidebar + Warm Cream/White Content Theme
+   ============================================================================ */
+.coffee-sidebar {
+  background: linear-gradient(180deg, #2b1b12 0%, #1d120c 100%) !important;
+  border-color: #3d291d !important;
+  color: #f6ede2;
+}
+.coffee-sidebar h1,
+.coffee-sidebar h2 {
+  color: #fdf7ef !important;
+}
+.coffee-sidebar p {
+  color: #c9b29a !important;
+}
+
+.coffee-light-main {
+  background: #faf7f2 !important;
+  color: #231711 !important;
+}
+.coffee-light-main > header {
+  background: #ffffff !important;
+  border-color: #e6ddd1 !important;
+}
+.coffee-light-main > header h2 {
+  color: #231711 !important;
+}
+.coffee-light-main .glass-panel {
+  background: #ffffff !important;
+  border: 1px solid #e6ddd1 !important;
+  box-shadow: 0 2px 12px rgba(35, 23, 17, 0.06) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.coffee-light-main .glass-panel-hover:hover {
+  background: #fdf9f3 !important;
+  border-color: #d6c3ad !important;
+}
+.coffee-light-main .text-white {
+  color: #231711;
+}
+.coffee-light-main button[class*="bg-amber-"] .text-white,
+.coffee-light-main button[class*="bg-amber-"].text-white,
+.coffee-light-main button[class*="bg-emerald-"].text-white,
+.coffee-light-main button[class*="bg-rose-"].text-white,
+.coffee-light-main button[class*="bg-cyan-"].text-white,
+.coffee-light-main button[class*="bg-purple-"].text-white,
+.coffee-light-main button[class*="bg-blue-"].text-white,
+.coffee-light-main button[class*="bg-orange-"].text-white,
+.coffee-light-main button[class*="from-amber-"].text-white,
+.coffee-light-main button[class*="from-cyan-"].text-white,
+.coffee-light-main button[class*="from-emerald-"].text-white,
+.coffee-light-main button[class*="from-purple-"].text-white,
+.coffee-light-main button[class*="from-rose-"].text-white,
+.coffee-light-main span[class*="bg-amber-600"].text-white,
+.coffee-light-main span[class*="bg-emerald-600"].text-white {
+  color: #ffffff !important;
+}
+.coffee-light-main .text-gray-200,
+.coffee-light-main .text-gray-300 {
+  color: #4a372a !important;
+}
+.coffee-light-main .text-gray-400,
+.coffee-light-main .text-gray-500 {
+  color: #745d4d !important;
+}
+.coffee-light-main .text-cyan-300,
+.coffee-light-main .text-cyan-400 {
+  color: #8f5819 !important;
+}
+.coffee-light-main .text-purple-300,
+.coffee-light-main .text-purple-400 {
+  color: #7c4a14 !important;
+}
+.coffee-light-main .text-emerald-300,
+.coffee-light-main .text-emerald-400 {
+  color: #0d7a4f !important;
+}
+.coffee-light-main .text-teal-300,
+.coffee-light-main .text-teal-400 {
+  color: #0f766e !important;
+}
+.coffee-light-main .text-amber-200,
+.coffee-light-main .text-amber-300,
+.coffee-light-main .text-amber-400 {
+  color: #a35a0c !important;
+}
+.coffee-light-main .text-rose-200,
+.coffee-light-main .text-rose-300,
+.coffee-light-main .text-rose-400 {
+  color: #be123c !important;
+}
+.coffee-light-main .text-blue-300,
+.coffee-light-main .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+.coffee-light-main .bg-slate-950,
+.coffee-light-main .bg-slate-900,
+.coffee-light-main .bg-slate-900\/80,
+.coffee-light-main .bg-slate-900\/90,
+.coffee-light-main .bg-slate-800 {
+  background-color: #f4eee6 !important;
+  color: #231711;
+}
+.coffee-light-main table thead {
+  background-color: #f2e8dc !important;
+  color: #5b4333 !important;
+}
+.coffee-light-main table tbody tr:hover {
+  background-color: #f9f3eb !important;
+}
+.coffee-light-main .border-white\/5,
+.coffee-light-main .border-white\/10,
+.coffee-light-main .border-white\/20,
+.coffee-light-main .divide-white\/5 > :not(:first-child),
+.coffee-light-main .divide-white\/10 > :not(:first-child) {
+  border-color: #e6ddd1 !important;
+}
+.coffee-light-main input,
+.coffee-light-main select,
+.coffee-light-main textarea {
+  background-color: #ffffff;
+  color: #231711;
+  border-color: #d8cbbe;
+}
+.coffee-light-main ::-webkit-scrollbar-track {
+  background: #f3ece3;
+}
+.coffee-light-main ::-webkit-scrollbar-thumb {
+  background: #c9b59e;
+}
+.coffee-light-main ::-webkit-scrollbar-thumb:hover {
+  background: #a48869;
+}
+/* Ensure modals rendered inside .coffee-light-main keep crisp white cards */
+.coffee-light-main .fixed.inset-0 > div {
+  background-color: #ffffff;
+  color: #231711;
+  border-color: #e6ddd1;
+}
