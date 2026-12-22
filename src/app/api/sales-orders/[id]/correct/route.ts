@@ -8,9 +8,13 @@ import { findLegacyWeight } from '@/lib/legacy-weight';
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const { lineId, oldItemId, replacementId, shiftId, expectedTotal, expectedReplacementPrice, expectedCustomerPrice } = await request.json();
+    const { lineId, oldItemId, replacementId, shiftId, expectedTotal, expectedReplacementPrice, expectedCustomerPrice, overrideQty, overrideUnitPrice } = await request.json();
     if (![lineId, oldItemId, replacementId, shiftId].every(value => typeof value === 'string' && value) || !Number.isFinite(expectedTotal) || !Number.isFinite(expectedReplacementPrice)) throw new Error('بيانات تصحيح الفاتورة غير مكتملة');
-    if (oldItemId === replacementId) throw new Error('اختر صنفاً مختلفاً');
+    const hasOverrideQty = overrideQty !== undefined && overrideQty !== null && overrideQty !== '';
+    const hasOverridePrice = overrideUnitPrice !== undefined && overrideUnitPrice !== null && overrideUnitPrice !== '';
+    if (hasOverrideQty && (!Number.isFinite(Number(overrideQty)) || Number(overrideQty) <= 0)) throw new Error('الكمية الجديدة غير صالحة');
+    if (hasOverridePrice && (!Number.isFinite(Number(overrideUnitPrice)) || Number(overrideUnitPrice) < 0)) throw new Error('السعر الجديد غير صالح');
+    if (oldItemId === replacementId && !hasOverrideQty && !hasOverridePrice) throw new Error('اختر صنفاً مختلفاً أو عدّل الكمية أو السعر');
     const result = await prisma.$transaction(async tx => {
       let order = await tx.salesOrder.findUnique({ where: { id }, include: { shift: true, returns: true, items: { include: { modifiers: true } } } });
       if (order?.paymentMethod === 'DEFERRED') {
@@ -30,7 +34,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const customerPrice = order.customerId ? await tx.customerItemPrice.findUnique({ where: { customerId_itemId: { customerId: order.customerId, itemId: replacement.id } } }) : null;
       if ((customerPrice?.price ?? null) !== (expectedCustomerPrice ?? null)) throw new Error('سعر العميل تغير؛ حدّث القائمة وحاول مجدداً');
       if (line.invoiceDiscountRate === null && customerPrice) throw new Error('هذه فاتورة قديمة؛ استخدم المرتجع وسجّل الصنف بسعر العميل في فاتورة جديدة');
-      const replacementUnitPrice = customerPrice?.price ?? replacement.price;
+      const targetQty = hasOverrideQty ? Number(overrideQty) : line.qty;
+      const replacementUnitPrice = hasOverridePrice ? Number(overrideUnitPrice) : (customerPrice?.price ?? replacement.price);
+      if (oldItemId === replacementId && Math.abs(targetQty - line.qty) < 1e-7 && Math.abs(replacementUnitPrice - line.unitPrice) < 1e-6) {
+        throw new Error('لم يتغير الصنف ولا الكمية ولا السعر');
+      }
       const legacyNew = replacement.recipe.length ? null : await findLegacyWeight(tx, replacement.id);
       const tracked = replacement.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(replacement.id)));
       const oldIngredients = await tx.recipe.findMany({ where: { itemId: oldItemId }, include: { rawMaterial: true } });
@@ -38,17 +46,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const oldTracked = oldIngredients.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(oldItemId)));
       const oldUnit = legacyOld ? 'kg' : oldTracked && ['kg', 'g'].includes(oldTracked.rawMaterial.deductUnit) ? oldTracked.rawMaterial.deductUnit : 'unit';
       const newUnit = legacyNew ? 'kg' : tracked && ['kg', 'g'].includes(tracked.rawMaterial.deductUnit) ? tracked.rawMaterial.deductUnit : 'unit';
-      if (oldUnit !== newUnit) throw new Error('وحدة الصنف البديل مختلفة؛ استخدم المرتجع وسجل بيعاً جديداً');
+      if (oldItemId !== replacementId && oldUnit !== newUnit) throw new Error('وحدة الصنف البديل مختلفة؛ استخدم المرتجع وسجل بيعاً جديداً');
       const weighted = Boolean(legacyNew || (tracked && ['kg', 'g'].includes(tracked.rawMaterial.deductUnit)));
-      if ((!weighted && !Number.isInteger(line.qty)) || (weighted && Math.abs(line.qty * 1000 - Math.round(line.qty * 1000)) > 1e-7)) throw new Error('كمية السطر لا تناسب وحدة الصنف البديل');
+      if ((!weighted && !Number.isInteger(targetQty)) || (weighted && Math.abs(targetQty * 1000 - Math.round(targetQty * 1000)) > 1e-7)) throw new Error('الكمية الجديدة لا تناسب وحدة الصنف');
       const originalGross = line.qty * line.unitPrice;
       if (originalGross <= 0 || line.totalPrice < 0 || line.totalPrice > originalGross + 1e-6) throw new Error('لا يمكن تحديد خصم السطر الأصلي');
       const previousLineSum = order.items.reduce((sum, item) => sum + item.totalPrice, 0);
       if (previousLineSum <= 0 || order.total < 0 || order.total > previousLineSum + 0.01) throw new Error('لا يمكن تحديد خصم الفاتورة الأصلي');
-      const lineNet = line.invoiceDiscountRate === null
-        ? replacementUnitPrice * line.qty * (line.totalPrice / originalGross)
-        : replacementUnitPrice * line.qty * (customerPrice ? 1 : (1 - line.itemDiscountRate / 100) * (1 - line.invoiceDiscountRate / 100));
-      const subtotal = Math.round((order.subtotal - originalGross + replacementUnitPrice * line.qty) * 100) / 100;
+      const lineNet = hasOverridePrice
+        ? Math.round(replacementUnitPrice * targetQty * 100) / 100
+        : line.invoiceDiscountRate === null
+          ? replacementUnitPrice * targetQty * (line.totalPrice / originalGross)
+          : replacementUnitPrice * targetQty * (customerPrice ? 1 : (1 - line.itemDiscountRate / 100) * (1 - line.invoiceDiscountRate / 100));
+      const subtotal = Math.round((order.subtotal - originalGross + replacementUnitPrice * targetQty) * 100) / 100;
       const total = line.invoiceDiscountRate === null
         ? Math.round((previousLineSum - line.totalPrice + lineNet) * order.total / previousLineSum * 100) / 100
         : Math.round((order.total - line.totalPrice + lineNet) * 100) / 100;
@@ -61,9 +71,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if (!Array.isArray(line.stockSnapshot)) throw new Error('الفاتورة قديمة ولا يوجد سجل دقيق للمخزون؛ استخدم المرتجع بدون إعادة للمخزون وراجعه يدوياً');
       const newRecipeOnly = replacement.stockMode !== 'PREPARED' && replacement.recipe.some(ingredient => !ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id)) && ingredient.quantity > 0);
       if (replacement.stockMode === 'PREPARED' && !tracked) throw new Error('رصيد الصنف المحضر غير متاح');
-      const newSnapshot = replacement.recipe.filter(ingredient => replacement.stockMode === 'PREPARED' ? ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id)) : (!newRecipeOnly || !ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id)))).map(ingredient => ({ materialId: ingredient.rawMaterialId, quantity: ingredient.quantity * line.qty }));
-      if (legacyNew) newSnapshot.push({ materialId: legacyNew.id, quantity: line.qty * 1000 });
-      const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, unitPrice: replacementUnitPrice, totalPrice: lineNet, comment: null, customerPriceFixed: Boolean(customerPrice), itemDiscountRate: customerPrice ? 0 : line.itemDiscountRate, recipeOnlyAtSale: newRecipeOnly, stockSnapshot: newSnapshot } });
+      const newSnapshot = replacement.recipe.filter(ingredient => replacement.stockMode === 'PREPARED' ? ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id)) : (!newRecipeOnly || !ingredient.rawMaterial.name.endsWith(itemStockMarker(replacement.id)))).map(ingredient => ({ materialId: ingredient.rawMaterialId, quantity: ingredient.quantity * targetQty }));
+      if (legacyNew) newSnapshot.push({ materialId: legacyNew.id, quantity: targetQty * 1000 });
+      const updatedLine = await tx.salesOrderItem.updateMany({ where: { id: line.id, itemId: line.itemId, qty: line.qty, unitPrice: line.unitPrice, totalPrice: line.totalPrice }, data: { itemId: replacement.id, qty: targetQty, unitPrice: replacementUnitPrice, totalPrice: lineNet, comment: null, customerPriceFixed: hasOverridePrice ? true : Boolean(customerPrice), itemDiscountRate: (customerPrice || hasOverridePrice) ? 0 : line.itemDiscountRate, recipeOnlyAtSale: newRecipeOnly, stockSnapshot: newSnapshot } });
       if (!updatedLine.count) throw new Error('تغير الصنف بالتزامن؛ أعد المحاولة');
       const claimed = await tx.salesOrder.updateMany({ where: { id, total: order.total, subtotal: order.subtotal, discount: order.discount, returnedAmount: 0, status: 'COMPLETED', paymentMethod: order.paymentMethod }, data: { subtotal, discount, total } });
       if (!claimed.count) throw new Error('تغيرت الفاتورة بالتزامن؛ أعد فتحها');

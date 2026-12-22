@@ -195,6 +195,8 @@ export default function POSPage() {
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
   const [correctionLineId, setCorrectionLineId] = useState('');
   const [replacementItemId, setReplacementItemId] = useState('');
+  const [correctionQty, setCorrectionQty] = useState('');
+  const [correctionUnitPrice, setCorrectionUnitPrice] = useState('');
   const [correctPaymentMethod, setCorrectPaymentMethod] = useState<'CASH' | 'VISA' | 'INSTAPAY' | 'VODAFONE_CASH' | 'DEFERRED'>('CASH');
   const [correctionPaidAmount, setCorrectionPaidAmount] = useState('');
   const [returnReason, setReturnReason] = useState('طلب العميل');
@@ -1199,28 +1201,38 @@ export default function POSPage() {
     const line = selectedReturnOrder.items.find(item => item.id === correctionLineId);
     const replacement = items.find(item => item.id === replacementItemId);
     if (!line || !replacement) { triggerAlert('error', 'اختر السطر والصنف البديل أولاً'); return; }
-    if (line.itemId === replacement.id) { triggerAlert('error', 'اختر صنفاً بديلاً مختلفاً عن الصنف الأصلي (لتعديل الكمية اعمل مرتجع وأضف الصنف الجديد في فاتورة جديدة)'); return; }
+    const targetQty = correctionQty.trim() ? Number(correctionQty) : line.qty;
+    const hasOverridePrice = correctionUnitPrice.trim() !== '';
+    const overridePriceVal = hasOverridePrice ? Number(correctionUnitPrice) : null;
+    if (!Number.isFinite(targetQty) || targetQty <= 0) { triggerAlert('error', 'أدخل كمية صحيحة أكبر من صفر'); return; }
+    if (overridePriceVal !== null && (!Number.isFinite(overridePriceVal) || overridePriceVal < 0)) { triggerAlert('error', 'أدخل سعراً صحيحاً'); return; }
+    const sameNoChange = line.itemId === replacement.id && Math.abs(targetQty - line.qty) < 1e-7 && (overridePriceVal === null || Math.abs(overridePriceVal - line.unitPrice) < 1e-6);
+    if (sameNoChange) { triggerAlert('error', 'اختر صنفاً مختلفاً أو عدّل الكمية أو السعر'); return; }
     if (selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length) { triggerAlert('error', 'التصحيح متاح فقط في وردية الفاتورة المفتوحة وقبل تسجيل أي مرتجع'); return; }
     const lineSum = selectedReturnOrder.items.reduce((sum, item) => sum + item.totalPrice, 0);
     const originalGross = line.qty * line.unitPrice;
     if (lineSum <= 0 || originalGross <= 0) { triggerAlert('error', 'لا يمكن حساب فرق هذه الفاتورة تلقائياً'); return; }
     const customerPrice = customers.find(c => c.id === selectedReturnOrder.customerId)?.itemPrices?.find(p => p.itemId === replacement.id);
     if (line.invoiceDiscountRate == null && customerPrice) { triggerAlert('error', 'هذه فاتورة قديمة؛ استخدم المرتجع وسجّل الصنف بسعر العميل في فاتورة جديدة'); return; }
-    const replacementPrice = customerPrice?.price ?? replacement.price;
-    const newLine = line.invoiceDiscountRate == null ? replacementPrice * line.qty * line.totalPrice / originalGross : replacementPrice * line.qty * (customerPrice ? 1 : (1 - (line.itemDiscountRate || 0) / 100) * (1 - line.invoiceDiscountRate / 100));
+    const replacementPrice = overridePriceVal !== null ? overridePriceVal : (customerPrice?.price ?? replacement.price);
+    const newLine = overridePriceVal !== null
+      ? Math.round(replacementPrice * targetQty * 100) / 100
+      : line.invoiceDiscountRate == null
+        ? replacementPrice * targetQty * line.totalPrice / originalGross
+        : replacementPrice * targetQty * (customerPrice ? 1 : (1 - (line.itemDiscountRate || 0) / 100) * (1 - line.invoiceDiscountRate / 100));
     const newTotal = line.invoiceDiscountRate == null ? Math.round((lineSum - line.totalPrice + newLine) * selectedReturnOrder.total / lineSum * 100) / 100 : Math.round((selectedReturnOrder.total - line.totalPrice + newLine) * 100) / 100;
     const delta = Math.round((newTotal - selectedReturnOrder.total) * 100) / 100;
     const settlement = selectedReturnOrder.paymentMethod === 'DEFERRED'
       ? delta > 0 ? `زيادة الدين ${delta.toFixed(2)} جنيه` : delta < 0 ? `تخفيض الدين ${Math.abs(delta).toFixed(2)} جنيه` : 'لا يوجد فرق سعر'
       : delta > 0 ? `تحصيل ${delta.toFixed(2)} جنيه من العميل` : delta < 0 ? `إرجاع ${Math.abs(delta).toFixed(2)} جنيه للعميل` : 'لا يوجد فرق سعر';
-    if (!window.confirm(`استبدال كل كمية ${line.item.name} بالصنف ${replacement.name}؟\n${settlement}\nسيتم إلغاء إضافات السطر الأصلي وتحديث المخزون.`)) return;
+    if (!window.confirm(`تعديل ${line.item.name} → ${replacement.name} (كمية ${targetQty}، سعر الوحدة ${replacementPrice.toFixed(2)} ج)؟\n${settlement}\nسيتم تحديث المخزون تلقائياً.`)) return;
     setSubmittingReturn(true);
     try {
-      const response = await fetch(`/api/sales-orders/${selectedReturnOrder.id}/correct`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lineId: line.id, oldItemId: line.itemId, replacementId: replacement.id, shiftId: activeShift.id, expectedTotal: selectedReturnOrder.total, expectedReplacementPrice: replacement.price, expectedCustomerPrice: customerPrice?.price ?? null }) });
+      const response = await fetch(`/api/sales-orders/${selectedReturnOrder.id}/correct`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lineId: line.id, oldItemId: line.itemId, replacementId: replacement.id, shiftId: activeShift.id, expectedTotal: selectedReturnOrder.total, expectedReplacementPrice: replacement.price, expectedCustomerPrice: customerPrice?.price ?? null, overrideQty: targetQty, ...(overridePriceVal !== null ? { overrideUnitPrice: overridePriceVal } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'تعذر تصحيح الفاتورة');
       triggerAlert('success', `تم تعديل الفاتورة. ${settlement}`);
-      setSelectedReturnOrder(null); setShowReturnModal(false); setCorrectionLineId(''); setReplacementItemId('');
+      setSelectedReturnOrder(null); setShowReturnModal(false); setCorrectionLineId(''); setReplacementItemId(''); setCorrectionQty(''); setCorrectionUnitPrice('');
       void loadPOSData();
       try { const shiftResponse = await fetch('/api/shifts/active'); if (shiftResponse.ok) { const shiftData = await shiftResponse.json(); if (shiftData.activeShift) setActiveShift(shiftData.activeShift); } } catch { /* The correction is already saved; the shift refresh can retry later. */ }
     } catch (error) { triggerAlert('error', error instanceof Error ? error.message : 'تعذر تصحيح الفاتورة'); }
@@ -2275,27 +2287,27 @@ export default function POSPage() {
                   </div>
 
                   <div className="rounded-xl border border-cyan-500/30 p-3 space-y-2">
-                    <p className="text-xs text-cyan-300">تصحيح صنف بعد التأكيد (كل كمية السطر، قبل المرتجعات وفي نفس الوردية)</p>
-                    <select aria-label="السطر المراد تصحيحه" value={correctionLineId} onChange={e => setCorrectionLineId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر السطر الخطأ</option>{selectedReturnOrder.items.map(line => <option key={line.id} value={line.id}>{line.item.name} — {line.qty} — {line.totalPrice.toFixed(2)} ج {line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ')}</option>)}</select>
-                    <select aria-label="الصنف البديل" value={replacementItemId} onChange={e => setReplacementItemId(e.target.value)} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر الصنف البديل</option>{[...items].sort((a,b) => a.name.localeCompare(b.name, 'ar')).map(item => <option key={item.id} value={item.id}>{item.name} — {item.price.toFixed(2)} ج</option>)}</select>
+                    <p className="text-xs text-cyan-300">تصحيح صنف أو كمية أو سعر بعد التأكيد (قبل المرتجعات وفي نفس الوردية)</p>
+                    <select aria-label="السطر المراد تصحيحه" value={correctionLineId} onChange={e => { const nextId = e.target.value; setCorrectionLineId(nextId); const ln = selectedReturnOrder.items.find(item => item.id === nextId); if (ln) { setCorrectionQty(String(ln.qty)); if (!replacementItemId) setReplacementItemId(ln.itemId); setCorrectionUnitPrice(String(ln.unitPrice)); } }} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر السطر</option>{selectedReturnOrder.items.map(line => <option key={line.id} value={line.id}>{line.item.name} — {line.qty} — {line.totalPrice.toFixed(2)} ج {line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ')}</option>)}</select>
+                    <select aria-label="الصنف البديل" value={replacementItemId} onChange={e => { const nextRepId = e.target.value; setReplacementItemId(nextRepId); const rep = items.find(i => i.id === nextRepId); if (rep) setCorrectionUnitPrice(String(rep.price)); }} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر الصنف البديل (أو نفس الصنف لتعديل السعر/الكمية)</option>{[...items].sort((a,b) => a.name.localeCompare(b.name, 'ar')).map(item => <option key={item.id} value={item.id}>{item.name} — {item.price.toFixed(2)} ج</option>)}</select>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[11px] text-gray-300">الكمية (كجم أو قطعة)<input type="number" min="0.001" step="any" value={correctionQty} onChange={e => setCorrectionQty(e.target.value)} placeholder="الكمية" className="mt-1 w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white font-mono" /></label>
+                      <label className="text-[11px] text-gray-300">سعر الوحدة الجديد (ج)<input type="number" min="0" step="0.01" value={correctionUnitPrice} onChange={e => setCorrectionUnitPrice(e.target.value)} placeholder="سعر الوحدة" className="mt-1 w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white font-mono" /></label>
+                    </div>
                     {(() => {
                       const line = selectedReturnOrder.items.find(item => item.id === correctionLineId);
                       const replacement = items.find(item => item.id === replacementItemId);
-                      if (!line) return null;
-                      const unitLabel = line.item.name && Number.isInteger(line.qty) ? 'قطعة/وحدة' : 'كجم';
-                      if (!replacement) {
-                        return <p className="text-[11px] text-gray-300">الكمية التي سيتم استبدالها: <strong className="text-amber-300 font-mono">{line.qty}</strong> ({unitLabel})</p>;
-                      }
-                      if (replacement.id === line.itemId) {
-                        return <p className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2 text-[11px] text-rose-200">اختر صنفاً بديلاً مختلفاً عن «{line.item.name}».</p>;
-                      }
-                      const estNew = replacement.price * line.qty;
+                      if (!line || !replacement) return null;
+                      const unitLabel = Number.isInteger(Number(correctionQty || line.qty)) ? 'قطعة/وحدة' : 'كجم';
+                      const q = correctionQty.trim() ? Number(correctionQty) : line.qty;
+                      const uPrice = correctionUnitPrice.trim() ? Number(correctionUnitPrice) : replacement.price;
+                      if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(uPrice) || uPrice < 0) return null;
+                      const estNew = Math.round(uPrice * q * 100) / 100;
                       const diff = Math.round((estNew - line.totalPrice) * 100) / 100;
                       return (
                         <div className="rounded-lg border border-cyan-500/30 bg-slate-900/70 p-2 text-[11px] text-gray-200 space-y-1">
-                          <div>الكمية البديلة: <strong className="text-white font-mono">{line.qty}</strong> {unitLabel} من <strong>{replacement.name}</strong></div>
-                          <div>قيمة البديل التقريبية (قبل خصم الفاتورة): <strong className="text-cyan-300 font-mono">{estNew.toFixed(2)} ج</strong> (سعر الوحدة {replacement.price.toFixed(2)} ج)</div>
-                          <div>الفرق المبدئي: <strong className={`font-mono ${diff > 0 ? 'text-amber-300' : diff < 0 ? 'text-emerald-300' : 'text-gray-300'}`}>{diff > 0 ? `تحصيل +${diff.toFixed(2)} ج` : diff < 0 ? `رد ${Math.abs(diff).toFixed(2)} ج` : '0.00 ج'}</strong></div>
+                          <div>{replacement.name} — الكمية: <strong className="text-white font-mono">{q}</strong> {unitLabel} × <strong className="text-white font-mono">{uPrice.toFixed(2)} ج</strong> = <strong className="text-cyan-300 font-mono">{estNew.toFixed(2)} ج</strong></div>
+                          <div>الفرق عن السطر الأصلي ({line.totalPrice.toFixed(2)} ج): <strong className={`font-mono ${diff > 0 ? 'text-amber-300' : diff < 0 ? 'text-emerald-300' : 'text-gray-300'}`}>{diff > 0 ? `تحصيل +${diff.toFixed(2)} ج` : diff < 0 ? `رد ${Math.abs(diff).toFixed(2)} ج` : 'لا يوجد فرق'}</strong></div>
                         </div>
                       );
                     })()}
