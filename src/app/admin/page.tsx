@@ -1269,7 +1269,7 @@ export default function AdminPage() {
     const itemPayload = {
       name: newItemName.trim(),
       barcode: newItemBarcode.trim(),
-      ...(newStockQty !== '' ? { stock: { quantity: newStockQty, unit: newStockUnit, minimum: newStockMin } } : {}),
+      ...(newStockQty !== '' || newStockUnit !== 'unit' ? { stock: { quantity: newStockQty !== '' ? newStockQty : '0', unit: newStockUnit, minimum: newStockMin } } : {}),
       price: parseFloat(newItemPrice) || 0,
       cost: parseFloat(newItemCost) || 0,
       operatingCost: parseFloat(newOperatingCost) || 0,
@@ -1467,7 +1467,7 @@ export default function AdminPage() {
           stockMode: editStockMode,
           name: editItemName.trim(),
           barcode: editItemBarcode.trim(),
-          ...(editStockQty !== '' && (!selectedItemToEdit?.stock || Number(editStockQty) !== selectedItemToEdit.stock.quantity || Number(editStockMin) !== selectedItemToEdit.stock.minimum) ? { stock: { quantity: editStockQty, unit: editStockUnit, minimum: editStockMin, ...(selectedItemToEdit?.stock ? { expected: selectedItemToEdit.stock.quantity } : {}) } } : {}),
+          ...((editStockQty !== '' || editStockUnit !== (selectedItemToEdit?.stock?.unit || 'unit')) && (!selectedItemToEdit?.stock || Number(editStockQty !== '' ? editStockQty : 0) !== selectedItemToEdit.stock.quantity || Number(editStockMin) !== selectedItemToEdit.stock.minimum || editStockUnit !== selectedItemToEdit.stock.unit) ? { stock: { quantity: editStockQty !== '' ? editStockQty : '0', unit: editStockUnit, minimum: editStockMin, ...(selectedItemToEdit?.stock ? { expected: selectedItemToEdit.stock.quantity } : {}) } } : {}),
           price: parseFloat(editItemPrice) || 0,
           cost: parseFloat(editItemCost) || 0,
           operatingCost: parseFloat(editOperatingCost) || 0,

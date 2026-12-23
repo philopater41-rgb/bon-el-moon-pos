@@ -2290,10 +2290,16 @@ export default function POSPage() {
                     <p className="text-xs text-cyan-300">تصحيح صنف أو كمية أو سعر بعد التأكيد (قبل المرتجعات وفي نفس الوردية)</p>
                     <select aria-label="السطر المراد تصحيحه" value={correctionLineId} onChange={e => { const nextId = e.target.value; setCorrectionLineId(nextId); const ln = selectedReturnOrder.items.find(item => item.id === nextId); if (ln) { setCorrectionQty(String(ln.qty)); if (!replacementItemId) setReplacementItemId(ln.itemId); setCorrectionUnitPrice(String(ln.unitPrice)); } }} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر السطر</option>{selectedReturnOrder.items.map(line => <option key={line.id} value={line.id}>{line.item.name} — {line.qty} — {line.totalPrice.toFixed(2)} ج {line.modifiers.map(mod => mod.modifier?.name).filter(Boolean).join('، ')}</option>)}</select>
                     <select aria-label="الصنف البديل" value={replacementItemId} onChange={e => { const nextRepId = e.target.value; setReplacementItemId(nextRepId); const rep = items.find(i => i.id === nextRepId); if (rep) setCorrectionUnitPrice(String(rep.price)); }} className="w-full rounded-lg bg-slate-900 p-2 text-xs text-white"><option value="">اختر الصنف البديل (أو نفس الصنف لتعديل السعر/الكمية)</option>{[...items].sort((a,b) => a.name.localeCompare(b.name, 'ar')).map(item => <option key={item.id} value={item.id}>{item.name} — {item.price.toFixed(2)} ج</option>)}</select>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <label className="text-[11px] text-gray-300">الكمية (كجم أو قطعة)<input type="number" min="0.001" step="any" value={correctionQty} onChange={e => setCorrectionQty(e.target.value)} placeholder="الكمية" className="mt-1 w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white font-mono" /></label>
-                      <label className="text-[11px] text-gray-300">سعر الوحدة الجديد (ج)<input type="number" min="0" step="0.01" value={correctionUnitPrice} onChange={e => setCorrectionUnitPrice(e.target.value)} placeholder="سعر الوحدة" className="mt-1 w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white font-mono" /></label>
+                      <label className="text-[11px] text-gray-300">سعر الوحدة (ج/كجم أو قطعة)<input type="number" min="0" step="0.01" value={correctionUnitPrice} onChange={e => setCorrectionUnitPrice(e.target.value)} placeholder="سعر الوحدة" className="mt-1 w-full rounded-lg bg-slate-900 border border-white/10 p-2 text-xs text-white font-mono" /></label>
+                      <label className="text-[11px] text-amber-200">أو اكتب إجمالي السطر الجديد (ج)<input type="number" min="0" step="0.01" value={(() => { const ln = selectedReturnOrder.items.find(item => item.id === correctionLineId); const q = correctionQty.trim() ? Number(correctionQty) : (ln?.qty || 0); const u = correctionUnitPrice.trim() ? Number(correctionUnitPrice) : 0; return q > 0 && correctionUnitPrice.trim() !== '' ? String(Math.round(u * q * 100) / 100) : ''; })()} onChange={e => { const ln = selectedReturnOrder.items.find(item => item.id === correctionLineId); const q = correctionQty.trim() ? Number(correctionQty) : (ln?.qty || 0); const totalVal = Number(e.target.value); if (q > 0 && Number.isFinite(totalVal) && totalVal >= 0 && e.target.value !== '') { setCorrectionUnitPrice(String(Math.round((totalVal / q) * 10000) / 10000)); } else if (e.target.value === '') { setCorrectionUnitPrice(''); } }} placeholder="مثال: 400" className="mt-1 w-full rounded-lg bg-slate-900 border border-amber-500/40 p-2 text-xs text-amber-200 font-mono" /></label>
                     </div>
+                    {selectedReturnOrder.returns.length > 0 && (
+                      <p className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-2 text-[11px] text-rose-200">
+                        تم تسجيل مرتجع على هذه الفاتورة بالفعل، لذلك التصحيح غير متاح هنا. لتسجيل صنف بديل أو فرق سعر أضفه في فاتورة جديدة على الكاشير.
+                      </p>
+                    )}
                     {(() => {
                       const line = selectedReturnOrder.items.find(item => item.id === correctionLineId);
                       const replacement = items.find(item => item.id === replacementItemId);
@@ -2311,7 +2317,7 @@ export default function POSPage() {
                         </div>
                       );
                     })()}
-                    <button type="button" disabled={submittingReturn || !correctionLineId || !replacementItemId} onClick={() => void handleCorrectOrder()} className="rounded-lg bg-cyan-700 px-3 py-2 text-xs text-white disabled:opacity-40">مراجعة فرق السعر وتصحيح السطر</button>
+                    <button type="button" disabled={submittingReturn || !correctionLineId || !replacementItemId || !activeShift || selectedReturnOrder.shiftId !== activeShift.id || selectedReturnOrder.returns.length > 0} onClick={() => void handleCorrectOrder()} className="rounded-lg bg-cyan-700 px-3 py-2 text-xs text-white disabled:opacity-40">مراجعة فرق السعر وتصحيح السطر</button>
                   </div>
 
                   <div className="rounded-xl border border-amber-500/30 p-3 space-y-2">

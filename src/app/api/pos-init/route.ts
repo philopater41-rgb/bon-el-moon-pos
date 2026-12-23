@@ -57,7 +57,12 @@ export async function GET() {
           const tracked = item.recipe.find(recipe => recipe.rawMaterial.name.endsWith(itemStockMarker(item.id)))?.rawMaterial;
           const ingredients = item.recipe.filter(recipe => !recipe.rawMaterial.name.endsWith(itemStockMarker(item.id)) && recipe.quantity > 0);
           const recipeOnly = item.stockMode !== 'PREPARED' && ingredients.length > 0;
-          const unit = tracked?.deductUnit || 'unit';
+          const allWeightIngredients = ingredients.length > 0 && ingredients.every(i => i.rawMaterial.deductUnit === 'g' || i.rawMaterial.deductUnit === 'kg');
+          const totalIngredientGrams = allWeightIngredients
+            ? ingredients.reduce((sum, i) => sum + (i.rawMaterial.deductUnit === 'kg' ? i.quantity * 1000 : i.quantity), 0)
+            : 0;
+          const inferredUnit = allWeightIngredients && Math.abs(totalIngredientGrams - 1000) < 0.01 ? 'kg' : 'unit';
+          const unit = tracked?.deductUnit || inferredUnit;
           const available = recipeAvailability(ingredients, unit);
           const missingIngredients = [...new Set(ingredients.filter(ingredient => ingredient.rawMaterial.stockQty <= 0).map(ingredient => ingredient.rawMaterial.name))];
           const matches = legacyWeight(item);
