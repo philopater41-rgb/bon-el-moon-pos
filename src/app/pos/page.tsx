@@ -1370,6 +1370,7 @@ export default function POSPage() {
       setActiveShift({
         ...activeShift,
         expectedCash: (activeShift.expectedCash || 0) - amountNum,
+        totalExpenses: (activeShift.totalExpenses || 0) + amountNum,
       });
 
       triggerAlert('success', `تم تسجيل مصروف بقيمة ${amountNum.toFixed(2)} ج.م (${expenseReason.trim()})`);
@@ -2638,6 +2639,11 @@ export default function POSPage() {
                     <strong className="text-amber-400 text-sm font-bold font-mono">{(activeShift?.expectedVodafoneCash || 0).toFixed(2)} ج</strong>
                   </div>
                 </div>
+                {activeShift && (
+                  <p className="mt-2.5 text-[11px] text-center text-gray-300 font-mono">
+                    عُهدة: {(activeShift.floatCash || 0).toFixed(2)} • مصروفات مخصومة: <strong className="text-rose-400">-{(activeShift.totalExpenses || 0).toFixed(2)} ج</strong>{(activeShift.cashRefunds || 0) > 0 ? ` • مرتجع كاش: -${(activeShift.cashRefunds || 0).toFixed(2)} ج` : ''}{(activeShift.cashCreditCollections || 0) > 0 ? ` • تحصيل آجل: +${(activeShift.cashCreditCollections || 0).toFixed(2)} ج` : ''}
+                  </p>
+                )}
               </div>
 
               <form onSubmit={handleCloseShiftSubmit} className="space-y-3">

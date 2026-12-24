@@ -17,6 +17,10 @@ export interface ShiftState {
   expectedVisa: number;
   expectedVodafoneCash?: number;
   expectedCashOut?: number;
+  totalExpenses?: number;
+  totalPayIn?: number;
+  cashRefunds?: number;
+  cashCreditCollections?: number;
   openedAt: string;
 }
 

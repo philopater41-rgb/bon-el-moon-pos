@@ -32,8 +32,32 @@ export async function GET() {
       where: { closedAt: null },
       include: {
         user: { select: { name: true } },
+        orders: { where: { status: { in: ['COMPLETED', 'REFUNDED'] } }, select: { paymentMethod: true, total: true, cashOutAmount: true } },
+        returns: { select: { paymentMethod: true, refundAmount: true } },
+        creditPayments: { select: { paymentMethod: true, amountCents: true } },
+        transactions: { select: { type: true, amount: true, reason: true } },
       },
     });
+    const activeShiftExpectedLive = (() => {
+      if (!activeShift) return 0;
+      let cash = activeShift.floatCash || 0;
+      for (const order of activeShift.orders) {
+        if (order.paymentMethod === 'CASH') cash += order.total;
+        else if (order.paymentMethod === 'CASH_OUT') cash -= (order.cashOutAmount || order.total);
+      }
+      for (const ret of activeShift.returns) {
+        if (ret.paymentMethod === 'CASH') cash -= ret.refundAmount;
+      }
+      for (const payment of activeShift.creditPayments) {
+        if (payment.paymentMethod === 'CASH') cash += payment.amountCents / 100;
+      }
+      for (const tx of activeShift.transactions) {
+        if (tx.reason?.startsWith('مرتجع فاتورة')) continue;
+        if (tx.type === 'PAYIN') cash += tx.amount;
+        else if (tx.type === 'PAYOUT') cash -= tx.amount;
+      }
+      return Number(cash.toFixed(2));
+    })();
 
     // 2. Fetch all completed orders with shift & items & recipes
     const completedOrders = await prisma.salesOrder.findMany({
@@ -368,7 +392,7 @@ export async function GET() {
         todayNet: Number(todayNet.toFixed(2)),
         monthlyNet: Number(monthlyNet.toFixed(2)),
         activeShiftUser: activeShift ? (activeShift.cashierName || activeShift.user.name) : 'لا توجد وردية مفتوحة',
-        activeShiftExpected: activeShift ? activeShift.expectedCash : 0,
+        activeShiftExpected: activeShiftExpectedLive,
       },
       paymentBreakdown: paymentBreakdownToday,
       discountsBreakdown: Object.entries(discountsByReason).map(([reason, stats]) => ({

@@ -61,14 +61,24 @@ export async function GET() {
     }
 
     let cashTxImpact = 0;
+    let totalExpenses = 0;
+    let totalPayIn = 0;
     for (const tx of activeShift.transactions) {
       if (tx.reason?.startsWith('مرتجع فاتورة')) continue;
       if (tx.type === 'PAYIN') {
         cashTxImpact += tx.amount;
+        totalPayIn += tx.amount;
       } else if (tx.type === 'PAYOUT') {
         cashTxImpact -= tx.amount;
+        totalExpenses += tx.amount;
       }
     }
+    const cashRefunds = activeShift.returns
+      .filter((r) => r.paymentMethod === 'CASH')
+      .reduce((sum, r) => sum + r.refundAmount, 0);
+    const cashCreditCollections = activeShift.creditPayments
+      .filter((p) => p.paymentMethod === 'CASH')
+      .reduce((sum, p) => sum + p.amountCents / 100, 0);
 
     const resultShift = {
       ...activeShift,
@@ -77,6 +87,10 @@ export async function GET() {
       expectedVisa: salesVisa + visaCashOutReceived,
       expectedVodafoneCash: salesVodafoneCash,
       expectedCashOut: salesCashOut,
+      totalExpenses: Number(totalExpenses.toFixed(2)),
+      totalPayIn: Number(totalPayIn.toFixed(2)),
+      cashRefunds: Number(cashRefunds.toFixed(2)),
+      cashCreditCollections: Number(cashCreditCollections.toFixed(2)),
     };
 
     return NextResponse.json({ activeShift: resultShift });
