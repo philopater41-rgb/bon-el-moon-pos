@@ -529,8 +529,9 @@ body {
 }
 .coffee-light-main .bg-slate-950,
 .coffee-light-main .bg-slate-900,
-.coffee-light-main .bg-slate-900\/80,
-.coffee-light-main .bg-slate-900\/90,
+.coffee-light-main [class*="bg-slate-950/"],
+.coffee-light-main [class*="bg-slate-900/"],
+.coffee-light-main [class*="bg-slate-800/"],
 .coffee-light-main .bg-slate-800,
 .coffee-light-main [class*="bg-amber-950"],
 .coffee-light-main [class*="bg-rose-950"],

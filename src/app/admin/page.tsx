@@ -291,9 +291,19 @@ export default function AdminPage() {
   // 5. Product Costs & Profitability State
   const [productCosts, setProductCosts] = useState<ProductCostItem[]>([]);
   const [productCostSearch, setProductCostSearch] = useState('');
+  const [productCostBarcode, setProductCostBarcode] = useState('');
   const [itemSales, setItemSales] = useState<{ name: string; lines: Array<{ id: string; itemName: string; categoryName: string; qty: number; unitPrice: number; returnedQty: number | null; cost: number | null; profit: number | null; markup: number | null; order: { receiptNumber: string | null; createdAt: string; customerName: string | null } }> } | null>(null);
   const [productCostCategory, setProductCostCategory] = useState('');
-  const filteredProductCosts = productCosts.filter(item => (!productCostCategory || item.categoryName === productCostCategory) && item.name.toLocaleLowerCase('ar').includes(productCostSearch.trim().toLocaleLowerCase('ar'))).sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'ar') || a.name.localeCompare(b.name, 'ar'));
+  const filteredProductCosts = productCosts.filter(item => {
+    const barcodeQuery = productCostBarcode.trim().toLowerCase();
+    const textQuery = productCostSearch.trim().toLocaleLowerCase('ar');
+    if (barcodeQuery) {
+      return (item.barcode || '').toLowerCase().includes(barcodeQuery);
+    }
+    const matchesCategory = !productCostCategory || item.categoryName === productCostCategory;
+    const matchesText = !textQuery || item.name.toLocaleLowerCase('ar').includes(textQuery) || (item.barcode || '').toLowerCase().includes(textQuery);
+    return matchesCategory && matchesText;
+  }).sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'ar') || a.name.localeCompare(b.name, 'ar'));
   const filteredUnitCosts = filteredProductCosts.reduce((sum, item) => sum + item.unitCost, 0);
   const trackedStockValue = filteredProductCosts.reduce((sum, item) => sum + (item.stock ? item.stock.quantity * item.unitCost : 0), 0);
   const [barcodeAvailable, setBarcodeAvailable] = useState<boolean | null>(null);
@@ -3057,8 +3067,25 @@ export default function AdminPage() {
                   {importPreview && <div className="max-h-56 overflow-auto text-xs space-y-2"><p>عدد الأصناف: {importPreview.rows.length} — الأخطاء: {importPreview.errors.length}</p>{importPreview.errors.map((error, index) => <p className="text-red-300" key={index}>{error}</p>)}{importPreview.rows.slice(0, 50).map(row => <p key={row.row}>{row.row}. {row.categoryName} — {row.name} — {row.price} ج — تكلفة {row.cost} {row.barcode ? `— باركود ${row.barcode}` : ''}</p>)}{importPreview.rows.length > 50 && <p>يتم عرض أول 50 صفًا فقط.</p>}</div>}
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2 sm:grid-cols-3">
                   <input aria-label="بحث الأصناف والتكلفة" value={productCostSearch} onChange={e => setProductCostSearch(e.target.value)} placeholder="ابحث باسم الصنف" className="rounded-lg bg-slate-950 border border-white/10 p-2 text-sm" />
+                  <input
+                    aria-label="بحث بالباركود أو سكان"
+                    dir="ltr"
+                    value={productCostBarcode}
+                    onChange={e => setProductCostBarcode(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const code = productCostBarcode.trim().toLowerCase();
+                        if (!code) return;
+                        const exact = productCosts.find(item => (item.barcode || '').toLowerCase() === code);
+                        if (exact) openEditItemModal(exact);
+                      }
+                    }}
+                    placeholder="سكان الباركود / رقم الباركود"
+                    className="rounded-lg bg-slate-950 border border-amber-500/40 p-2 text-sm font-mono text-right"
+                  />
                   <select aria-label="قسم الأصناف والتكلفة" value={productCostCategory} onChange={e => setProductCostCategory(e.target.value)} className="rounded-lg bg-slate-950 border border-white/10 p-2 text-sm"><option value="">كل الأصناف</option>{Array.from(new Set(productCosts.map(item => item.categoryName))).sort((a,b) => a.localeCompare(b,'ar')).map(category => <option key={category} value={category}>{category}</option>)}</select>
                 </div>
                 <div className="flex flex-wrap gap-3 text-xs text-gray-300"><span>عدد الأصناف المعروضة: {filteredProductCosts.length}</span><span>مجموع تكلفة وحدة من كل صنف معروض: EGP {filteredUnitCosts.toFixed(2)}</span><span>قيمة المخزون المسجل للأصناف المعروضة: EGP {trackedStockValue.toFixed(2)}</span><span>بدون رصيد مسجل: {filteredProductCosts.filter(item => !item.stock).length}</span></div>
